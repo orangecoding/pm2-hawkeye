@@ -23,6 +23,8 @@ import {
   getAlertsEnabled,
   setAlertsEnabled,
   getAllAlertPrefs,
+  getAlertIgnorePatterns,
+  setAlertIgnorePatterns,
 } from '../lib/storage/monitoringStorage.js';
 import { getDb } from '../lib/storage/db.js';
 
@@ -144,5 +146,33 @@ describe('monitoringStorage alert prefs', () => {
   it('new monitored process defaults to alerts_enabled = 1', () => {
     addMonitored('fresh-app');
     assert.strictEqual(getAlertsEnabled('fresh-app'), true);
+  });
+
+  it('a new monitored process has no ignore patterns', () => {
+    addMonitored('fresh-app');
+    assert.deepStrictEqual(getAlertIgnorePatterns('fresh-app'), []);
+  });
+
+  it('setAlertIgnorePatterns stores the patterns per process', () => {
+    addMonitored('app-one');
+    addMonitored('app-two');
+    setAlertIgnorePatterns('app-one', ['%timeout%', 'not yet started']);
+
+    assert.deepStrictEqual(getAlertIgnorePatterns('app-one'), ['%timeout%', 'not yet started']);
+    assert.deepStrictEqual(getAlertIgnorePatterns('app-two'), []);
+    const prefs = getAllAlertPrefs();
+    assert.deepStrictEqual(prefs.find((r) => r.pm2_name === 'app-one').alert_ignore_patterns, [
+      '%timeout%',
+      'not yet started',
+    ]);
+  });
+
+  it('getAlertIgnorePatterns returns an empty list for an unknown process or a broken value', () => {
+    assert.deepStrictEqual(getAlertIgnorePatterns('no-such-process'), []);
+    addMonitored('broken-app');
+    getDb()
+      .prepare("UPDATE monitored_processes SET alert_ignore_patterns = 'nope' WHERE pm2_name = ?")
+      .run('broken-app');
+    assert.deepStrictEqual(getAlertIgnorePatterns('broken-app'), []);
   });
 });

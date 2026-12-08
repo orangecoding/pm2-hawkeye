@@ -3,10 +3,10 @@
  * Licensed under Apache-2.0 with Commons Clause and Attribution/Naming Clause
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import Actions from './Actions.jsx';
 import ConfirmButton from './ConfirmButton.jsx';
-import { Check } from './Icon.jsx';
+import { Check, Plus, X } from './Icon.jsx';
 import { formatShortDuration } from '../services/format.js';
 
 /**
@@ -54,6 +54,85 @@ function Card({ id, title, hint, danger = false, children }) {
 }
 
 /**
+ * Row of the alerts card: patterns of log messages that never raise an alert
+ * for this process, each removable, and a field to add one. The list comes
+ * from the process list, the server stores every change.
+ *
+ * @param {{
+ *   name: string,
+ *   patterns: string[],
+ *   onChange: (patterns: string[]) => Promise<boolean>,
+ * }} props - `onChange` gets the complete new list.
+ */
+function AlertIgnorePatterns({ name, patterns, onChange }) {
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  /** @param {string[]} next */
+  async function save(next) {
+    setBusy(true);
+    const stored = await onChange(next);
+    setBusy(false);
+    return stored;
+  }
+
+  /** @param {React.FormEvent} e */
+  async function add(e) {
+    e.preventDefault();
+    const pattern = draft.trim();
+    if (!pattern) return;
+    if (patterns.includes(pattern) || (await save([...patterns, pattern]))) setDraft('');
+  }
+
+  return (
+    <div className="card-row">
+      <div className="card-row-text">
+        <p className="card-row-label">
+          Ignored messages
+          {patterns.length > 0 && <span className="tag">{patterns.length}</span>}
+        </p>
+        <p className="card-row-hint">
+          A log entry of {name} that contains one of these never raises an alert. It is still stored and shown under
+          Logs. <code>%</code> stands for any text, case is ignored.
+        </p>
+      </div>
+      {patterns.length > 0 && (
+        <ul className="ignore-list">
+          {patterns.map((pattern) => (
+            <li key={pattern} className="ignore-item">
+              <code>{pattern}</code>
+              <button
+                type="button"
+                className="btn btn--icon btn--sm"
+                aria-label={`Stop ignoring ${pattern}`}
+                disabled={busy}
+                onClick={() => save(patterns.filter((p) => p !== pattern))}
+              >
+                <X size={13} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="ignore-add" onSubmit={add}>
+        <input
+          className="input"
+          type="text"
+          placeholder="%Registration%not yet started%"
+          aria-label={`Message to ignore for ${name}`}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <button type="submit" className="btn btn--sm" disabled={busy || !draft.trim()}>
+          <Plus size={12} weight="bold" />
+          Ignore
+        </button>
+      </form>
+    </div>
+  );
+}
+
+/**
  * Manage tab: every function that changes the selected process, one card per
  * concern. Deployment lives in its own tab.
  *
@@ -64,6 +143,7 @@ function Card({ id, title, hint, danger = false, children }) {
  *   logsRetentionMs?: number,
  *   onToggleMonitoring: (pm2Name: string, currentlyMonitored: boolean) => void,
  *   onToggleAlerts: (pm2Name: string, alertsEnabled: boolean) => void,
+ *   onSetAlertIgnorePatterns: (pm2Name: string, patterns: string[]) => Promise<boolean>,
  *   onOpenAlerting: () => void,
  *   actions: object[],
  *   logLevel: { supported: boolean|null, level: string|null, busy: boolean },
@@ -83,6 +163,7 @@ export default function ManagePanel({
   logsRetentionMs = 14 * 24 * 60 * 60 * 1000,
   onToggleMonitoring,
   onToggleAlerts,
+  onSetAlertIgnorePatterns,
   onOpenAlerting,
   actions,
   logLevel,
@@ -174,6 +255,14 @@ export default function ManagePanel({
               <span className="toggle-label">{alertsEnabled ? 'Enabled' : 'Disabled'}</span>
             </label>
           </div>
+        )}
+
+        {isMonitored && (
+          <AlertIgnorePatterns
+            name={name}
+            patterns={selectedProcess.alertIgnorePatterns ?? []}
+            onChange={(patterns) => onSetAlertIgnorePatterns(name, patterns)}
+          />
         )}
       </Card>
 

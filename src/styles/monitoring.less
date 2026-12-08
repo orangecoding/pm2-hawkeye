@@ -40,6 +40,53 @@
   }
 }
 
+/* ── Ignored alert messages ─────────────────────────────────────────────────
+   Patterns below the alerts switch. List and field take the full row width
+   under the text, a pattern can be long.
+   ───────────────────────────────────────────────────────────────────────── */
+
+.ignore-list {
+  display: grid;
+  flex-basis: 100%;
+  gap: var(--s-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ignore-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 0 0 0 var(--s-3);
+  border-radius: var(--r-1);
+  background: var(--bg-1);
+
+  code {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+}
+
+.ignore-add {
+  display: flex;
+  flex-basis: 100%;
+  gap: var(--s-2);
+
+  .input {
+    flex: 1;
+    min-width: 0;
+    height: 1.625rem;
+    padding: 0 var(--s-2);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+  }
+}
+
 /* ── PM2 custom actions ─────────────────────────────────────────────────────
    Rendered as a list of named buttons. The old design hid them inside a
    <select>, the only dropdown in the app, which read as a filter rather than

@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import app from '../lib/transport/server.js';
 import config from '../lib/config.js';
 import { getDb } from '../lib/storage/db.js';
-import { addMonitored } from '../lib/storage/monitoringStorage.js';
+import { addMonitored, getAlertIgnorePatterns, getAlertsEnabled } from '../lib/storage/monitoringStorage.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -333,6 +333,48 @@ describe('POST /api/notification-prefs', () => {
     expect(res.body.ok).to.equal(true);
     expect(res.body.pm2Name).to.equal('pref-test-app');
     expect(res.body.alertsEnabled).to.equal(false);
+  });
+
+  it('stores ignore patterns and answers with the trimmed list', async () => {
+    addMonitored('pref-ignore-app');
+
+    const { cookie, csrfToken } = await getAuthSession();
+    const res = await request(app)
+      .post('/api/notification-prefs')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', csrfToken)
+      .send({ pm2Name: 'pref-ignore-app', alertIgnorePatterns: [' %Registration%not yet started% ', ''] });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.alertIgnorePatterns).to.deep.equal(['%Registration%not yet started%']);
+    expect(res.body).to.not.have.property('alertsEnabled');
+    expect(getAlertIgnorePatterns('pref-ignore-app')).to.deep.equal(['%Registration%not yet started%']);
+    expect(getAlertsEnabled('pref-ignore-app')).to.equal(true);
+  });
+
+  it('rejects an ignore pattern that would ignore every message', async () => {
+    addMonitored('pref-ignore-app');
+
+    const { cookie, csrfToken } = await getAuthSession();
+    const res = await request(app)
+      .post('/api/notification-prefs')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', csrfToken)
+      .send({ pm2Name: 'pref-ignore-app', alertIgnorePatterns: ['%'] });
+
+    expect(res.status).to.equal(400);
+    expect(getAlertIgnorePatterns('pref-ignore-app')).to.deep.equal([]);
+  });
+
+  it('rejects a request that changes nothing', async () => {
+    const { cookie, csrfToken } = await getAuthSession();
+    const res = await request(app)
+      .post('/api/notification-prefs')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', csrfToken)
+      .send({ pm2Name: 'pref-test-app' });
+
+    expect(res.status).to.equal(400);
   });
 
   it('is a no-op (200) for a process not in monitored_processes', async () => {

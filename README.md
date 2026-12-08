@@ -439,8 +439,9 @@ Log lines captured from your PM2 processes flow through a detection pipeline:
 1. **Level detection** - each line is inspected for a severity prefix (`ERROR`, `WARN`, `INFO`, `DEBUG`). Lines arriving on stderr that carry no detectable prefix are automatically treated as `error`.
 2. **Threshold check** - the detected level is compared against the set of levels you selected in Settings. If the level is not in the set, the line is silently discarded.
 3. **Per-process mute check** - if alerts are switched off for that process in its **Manage** tab, the alert is skipped.
-4. **Throttle check** - in *throttle* mode a second alert for the same process is suppressed until the configured cool-down window has elapsed. In *every match* mode all qualifying lines trigger a notification.
-5. **Dispatch** - all enabled reporters are called concurrently. A failure in one reporter does not block the others.
+4. **Ignored messages** - if the log entry matches one of the ignore patterns of that process, the alert is skipped. An ignored entry does not start a throttle window.
+5. **Throttle check** - in *throttle* mode a second alert for the same process is suppressed until the configured cool-down window has elapsed. In *every match* mode all qualifying lines trigger a notification.
+6. **Dispatch** - all enabled reporters are called concurrently. A failure in one reporter does not block the others.
 
 ### Settings UI
 
@@ -472,6 +473,20 @@ Sends a push notification to an [ntfy](https://ntfy.sh) topic. Configure the ser
 ### Per-process mute
 
 Open a monitored process and go to its **Manage** tab. The **Alerts** switch under **History and alerts** mutes and unmutes notifications for that process alone. The preference is stored in the database and survives restarts.
+
+### Ignored messages
+
+Some processes log errors you already know about and do not want to be woken up for. Under **Ignored messages**, right below the **Alerts** switch, you add patterns for that process. A log entry that matches one of them never raises an alert, it is still stored and shown under **Logs**.
+
+A pattern matches wherever it appears in the log entry, case is ignored. `%` stands for any text, including line breaks, so a pattern can reach across the lines of one entry (a pretty printed JSON error, a stack trace). Everything else is taken literally.
+
+| Pattern | Ignores |
+|---|---|
+| `Registration has not yet started` | every entry that contains this text |
+| `%Registration%not%started%` | `Registration has not yet started`, `registration not started`, ... |
+| `ECONNRESET%payment-api` | `ECONNRESET` followed later in the entry by `payment-api` |
+
+A pattern made of nothing but `%` would ignore everything and is refused, switch alerts off instead.
 
 
 ---

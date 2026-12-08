@@ -968,6 +968,37 @@ export default function App() {
   );
 
   /**
+   * Replace the patterns of log messages that never raise an alert for a
+   * monitored process. Not optimistic: the server trims the patterns and drops
+   * duplicates, so the list shown is the one it stored.
+   *
+   * @param {string} pm2Name - The PM2 process name.
+   * @param {string[]} alertIgnorePatterns - The complete new list.
+   * @returns {Promise<boolean>} True when the server stored the list.
+   */
+  const onSetAlertIgnorePatterns = useCallback(
+    async (pm2Name, alertIgnorePatterns) => {
+      if (!csrfToken) return false;
+      try {
+        const result = await fetchWithCsrf('/api/notification-prefs', {
+          onCsrfRefresh: refreshCsrf,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pm2Name, alertIgnorePatterns }),
+        });
+        setProcesses((prev) =>
+          prev.map((p) => (p.name === pm2Name ? { ...p, alertIgnorePatterns: result.alertIgnorePatterns } : p)),
+        );
+        return true;
+      } catch (err) {
+        setError(err.message);
+        return false;
+      }
+    },
+    [csrfToken, refreshCsrf],
+  );
+
+  /**
    * Set the log level of the running process.
    *
    * The level is not stored anywhere: it lives in the process until it
@@ -1145,6 +1176,7 @@ export default function App() {
               logsRetentionMs={appConfig?.logsRetentionMs}
               onToggleMonitoring={onToggleMonitoring}
               onToggleAlerts={onToggleAlerts}
+              onSetAlertIgnorePatterns={onSetAlertIgnorePatterns}
               onOpenAlerting={() => setSettingsPage('Alerting')}
               actions={actions}
               logLevel={logLevel}

@@ -11,9 +11,14 @@
  */
 
 import { strict as assert } from 'node:assert';
-import { ALERTING_LOG_TAG, evaluateAndDispatch } from '../lib/service/alertingService.js';
+import {
+  ALERTING_LOG_TAG,
+  evaluateAndDispatch,
+  matchesIgnorePattern,
+  normalizeIgnorePatterns,
+} from '../lib/service/alertingService.js';
 import { setSetting, setSettings } from '../lib/storage/alertingSettingsStorage.js';
-import { addMonitored, setAlertsEnabled } from '../lib/storage/monitoringStorage.js';
+import { addMonitored, setAlertIgnorePatterns, setAlertsEnabled } from '../lib/storage/monitoringStorage.js';
 import { getDb } from '../lib/storage/db.js';
 
 /** Remove all rows from alerting and monitoring tables between tests. */
@@ -92,6 +97,32 @@ describe('alertingService', () => {
     assert.strictEqual(reporter.calls.length, 0);
   });
 
+  it('does not dispatch an entry that matches an ignore pattern of the process', async () => {
+    setAlertIgnorePatterns('test-app', ['%Registration%not yet started%']);
+    const reporter = mockReporter();
+    const entry = [
+      '2026-12-07T05:59:37: [2026-12-07 05:59:37] ERROR: GraphQL request failed errors: [',
+      '2026-12-07T05:59:37:       {',
+      '2026-12-07T05:59:37:         "message": "This event can not yet be registered for. Registration has not yet started",',
+    ].join('\n');
+
+    await evaluateAndDispatch('test-app', 'error', entry, [reporter]);
+    await evaluateAndDispatch('test-app', 'error', 'something else broke', [reporter]);
+
+    assert.strictEqual(reporter.calls.length, 1);
+    assert.strictEqual(reporter.calls[0].log, 'something else broke');
+  });
+
+  it('keeps the ignore patterns of one process away from another', async () => {
+    addMonitored('other-app');
+    setAlertIgnorePatterns('other-app', ['boom']);
+    const reporter = mockReporter();
+
+    await evaluateAndDispatch('test-app', 'error', 'boom', [reporter]);
+
+    assert.strictEqual(reporter.calls.length, 1);
+  });
+
   it('dispatches for both error and warn with multi-value threshold', async () => {
     setSetting('alert.logLevelThreshold', '["error","warn"]');
     const reporter = mockReporter();
@@ -113,6 +144,23 @@ describe('alertingService', () => {
   });
 
   describe('throttle mode', () => {
+    it('an ignored entry does not start the throttle window', async () => {
+      addMonitored('throttle-ignore-app');
+      setAlertIgnorePatterns('throttle-ignore-app', ['expected']);
+      setSettings({
+        'alert.mode': 'throttle',
+        'alert.throttleMinutes': '60',
+        'alert.logLevelThreshold': '["error"]',
+      });
+      const reporter = mockReporter();
+
+      await evaluateAndDispatch('throttle-ignore-app', 'error', 'expected failure', [reporter]);
+      await evaluateAndDispatch('throttle-ignore-app', 'error', 'real failure', [reporter]);
+
+      assert.strictEqual(reporter.calls.length, 1);
+      assert.strictEqual(reporter.calls[0].log, 'real failure');
+    });
+
     // Use a unique process name per throttle test to avoid shared throttle state.
     it('first call dispatches; second call within window is skipped', async () => {
       addMonitored('throttle-app-1');
@@ -255,5 +303,58 @@ describe('alertingService', () => {
 
     const payloadTime = new Date(payload.time).getTime();
     assert.ok(payloadTime >= before && payloadTime <= after, 'time should be close to now');
+  });
+});
+
+describe('matchesIgnorePattern', () => {
+  it('matches a pattern anywhere in the entry, case ignored', () => {
+    assert.strictEqual(matchesIgnorePattern('ERROR: Registration Has Not Yet Started', ['registration has']), true);
+  });
+
+  it('lets % stand for any text, across line breaks', () => {
+    const entry = 'errors: [\n  {\n    "message": "Registration has not yet started"';
+    assert.strictEqual(matchesIgnorePattern(entry, ['%errors%not yet started%']), true);
+    assert.strictEqual(matchesIgnorePattern(entry, ['%Registration%not%started%']), true);
+  });
+
+  it('needs the parts in the order of the pattern', () => {
+    assert.strictEqual(matchesIgnorePattern('Registration has not yet started', ['started%Registration']), false);
+  });
+
+  it('takes every other character literally', () => {
+    assert.strictEqual(matchesIgnorePattern('call a.b(c) failed', ['a.b(c)']), true);
+    assert.strictEqual(matchesIgnorePattern('call axb(c) failed', ['a.b(c)']), false);
+    assert.strictEqual(matchesIgnorePattern('rate is 50_000', ['50_000']), true);
+  });
+
+  it('matches nothing without patterns', () => {
+    assert.strictEqual(matchesIgnorePattern('anything', []), false);
+  });
+
+  it('stays fast with many wildcards on a long entry that does not match', () => {
+    const started = Date.now();
+    assert.strictEqual(matchesIgnorePattern('a'.repeat(200_000), ['a%a%a%a%a%a%a%a%a%a%b']), false);
+    assert.ok(Date.now() - started < 100);
+  });
+});
+
+describe('normalizeIgnorePatterns', () => {
+  it('trims, drops empty patterns and keeps duplicates once', () => {
+    assert.deepStrictEqual(normalizeIgnorePatterns([' %a% ', '%a%', '', '  ', 'b']), { patterns: ['%a%', 'b'] });
+  });
+
+  it('refuses anything but an array of strings', () => {
+    assert.ok('error' in normalizeIgnorePatterns('boom'));
+    assert.ok('error' in normalizeIgnorePatterns(['ok', 42]));
+  });
+
+  it('refuses a pattern that would ignore every message', () => {
+    assert.ok('error' in normalizeIgnorePatterns(['%']));
+    assert.ok('error' in normalizeIgnorePatterns(['% %']));
+  });
+
+  it('refuses too many and too long patterns', () => {
+    assert.ok('error' in normalizeIgnorePatterns(Array.from({ length: 51 }, (_, i) => `p${i}`)));
+    assert.ok('error' in normalizeIgnorePatterns(['x'.repeat(501)]));
   });
 });
