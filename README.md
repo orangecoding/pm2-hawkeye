@@ -52,7 +52,7 @@ per-process function lives in exactly one of them.
 | Tab | What it holds |
 |---|---|
 | **Logs** | Merged stdout and stderr, level filters, search, pause, copy, download |
-| **Metrics** | CPU and memory history for the process (with host CPU for comparison) and its own tx2 / @pm2/io metrics |
+| **Metrics** | CPU and memory history for the process (with host CPU for comparison, and its deploys marked on the CPU chart), a timeline of its last three deploys if PM2-Hawkeye deployed it, and its own tx2 / @pm2/io metrics |
 | **Deploy** | Only for processes PM2-Hawkeye deployed: the saved configuration, Redeploy now, Edit configuration, and the live progress of a running deploy |
 | **Manage** | Monitoring, per-process alerts, log level, custom actions, delete |
 
@@ -549,7 +549,9 @@ Two further groups cover crash recovery (auto-restart, memory limits, scheduled 
 
 ### Redeploying and editing
 
-A process that PM2-Hawkeye deployed is marked as such in two places: a git icon next to its name in the sidebar, and a chip in its header showing the repository and branch it came from. Such a process gets a **Deploy** tab, and the chip opens it.
+A process that PM2-Hawkeye deployed is marked as such in two places: a git icon and the live version next to its name in the sidebar, and a chip in its header showing the repository and branch it came from. Such a process gets a **Deploy** tab, and the chip opens it.
+
+The version is the `version` field of the app's `package.json`, or the short commit SHA when there is none. PM2-Hawkeye records every successful deploy with its commit, version, and who started it: **Manual** (from the dashboard), **Auto** (the branch watcher), or **MCP** (an AI agent). The Metrics tab marks each deploy on the CPU chart as a dashed line labelled with its version, and shows the last three on a timeline. Deploys older than the metrics retention are purged, except the last three of each deployment. Apps deployed by an older version of PM2-Hawkeye get their live version read from disk on the first start after the update; that entry reads **Earlier**, since nobody knows who started it.
 
 The Deploy tab shows the saved configuration (repository, branch, folder on the server, last successful deploy), the steps a redeploy runs, the auto-deploy state, and the names of the configured environment variables (never their values). From there:
 
@@ -630,7 +632,7 @@ Read tools are on by default. Write and destructive tools are off until you turn
 | `get_logs` | read | Recent log lines, filterable by level. Stored history (paged) for monitored processes, the PM2 log files otherwise |
 | `get_metrics` | read | CPU, memory and application metric history of a monitored process |
 | `get_host_metrics` | read | Host CPU, RAM and disk, current and history |
-| `list_deployments` | read | Deployments with repo, branch, watch state and last run. Environment variable values are never returned, only their names |
+| `list_deployments` | read | Deployments with repo, branch, watch state, last run and recent deploys (commit, version, trigger). Environment variable values are never returned, only their names |
 | `get_deployment_status` | read | Status, stage, output tail and open question of the latest deploy run |
 | `list_actions` | read | Custom actions a process registered |
 | `get_log_level` | read | Current log level of a process that supports it |

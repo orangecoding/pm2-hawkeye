@@ -179,6 +179,7 @@ When adding new backend functionality, add corresponding tests. The CI pipeline 
   application booted with. Applications opt in with a ten-line
   `process.on('message')` listener, see the README.
 - A redeploy updates the clone with `git remote set-url` (the stored repo URL), `git fetch --depth 1 origin <branch>` and `git checkout -B <branch> FETCH_HEAD`, so edits to the repo URL or branch take effect and local commits are dropped; untracked files such as `.env` stay. A redeploy that finds tracked local changes in the deploy directory pauses on `waitForConfirmation` until the user discards or cancels. A deployment with `discard_local_changes` set, and every watcher-triggered deploy, skips that question and resets the working copy directly.
+- Every successful deploy writes a row to `deployment_history` (`recordDeploy` in `deploymentStorage.js`, called by `runDeploy` before it broadcasts `done`): the head commit and the `version` of the app's package.json read from the deploy directory (`readDeployedRevision` in `deployRunner.js`), and `triggered_by` (`manual` UI, `watcher`, `mcp`, or NULL for a row that `backfillDeployHistory` recorded from disk at startup for a deploy older than the table). `getAllDeployments` attaches the rows newest first as `deploys`, which feeds the version in the sidebar, the deploy markers on the CPU chart and the timeline tile in the Metrics tab. The hourly purge drops rows past the metrics retention but keeps the newest three per deployment.
 - Deployments can opt into branch watching. `lib/service/branchWatcher.js` ticks once a minute, polls `git ls-remote` for every deployment whose own interval has elapsed, and runs the normal redeploy pipeline when the branch head differs from both the local `HEAD` and the last SHA it deployed successfully (`watch_last_commit` is written only after a deploy went through). A failed watcher deploy is retried with doubling pauses (one interval, two, four, capped at 60 min), tracked in memory in `failedDeploys`, until it works, a newer commit arrives or another deploy succeeds (`last_deployed_at` moves past the failure). The retry happens even when the commit is already checked out, since install and build run after the checkout. Its error stays in `watch_last_error` while the retries go on, and only the first failure of a commit sends an alert. Watcher-triggered deploys pass `autoConfirm` so `runDeploy` discards local changes instead of waiting for a confirmation nobody will give, and the outcome is sent through the alerting reporters.
 
 - The MCP server answers `POST /mcp` (`lib/transport/mcp.js`), Streamable HTTP
@@ -209,7 +210,7 @@ App.jsx                 shell, all state and API calls, selection and tab routin
 ├── ProcessHeader.jsx   name, status, live stat strip, Restart + Stop/Start
 │   └── (tabs)
 ├── LogStream.jsx       Logs tab
-├── MetricsPanel.jsx    Metrics tab - process and application (tx2) charts
+├── MetricsPanel.jsx    Metrics tab - process and application (tx2) charts, deploy timeline
 ├── DeployPanel.jsx     Deploy tab, run panel, and the page of a deployment without a process
 ├── ManagePanel.jsx     Manage tab - monitoring, alerts, log level, actions, delete
 │   └── Actions.jsx     PM2 axm_actions, one row per action
