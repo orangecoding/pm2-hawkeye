@@ -15,7 +15,8 @@ import {
   ALERTING_LOG_TAG,
   evaluateAndDispatch,
   matchesIgnorePattern,
-  normalizeIgnorePatterns,
+  applyIgnorePatternChange,
+  normalizeIgnorePattern,
 } from '../lib/service/alertingService.js';
 import { setSetting, setSettings } from '../lib/storage/alertingSettingsStorage.js';
 import { addMonitored, setAlertIgnorePatterns, setAlertsEnabled } from '../lib/storage/monitoringStorage.js';
@@ -331,6 +332,18 @@ describe('matchesIgnorePattern', () => {
     assert.strictEqual(matchesIgnorePattern('anything', []), false);
   });
 
+  it('takes \\% as a literal percent sign', () => {
+    assert.strictEqual(matchesIgnorePattern('disk 5% used', ['disk 5\\% used']), true);
+    assert.strictEqual(matchesIgnorePattern('disk 50% used', ['disk 5\\%']), false);
+    assert.strictEqual(matchesIgnorePattern('disk 50% used', ['disk 5%']), true);
+  });
+
+  it('skips a stored pattern without literal text instead of matching everything', () => {
+    assert.strictEqual(matchesIgnorePattern('anything', ['%']), false);
+    assert.strictEqual(matchesIgnorePattern('anything', ['']), false);
+    assert.strictEqual(matchesIgnorePattern('anything', [' % ']), false);
+  });
+
   it('stays fast with many wildcards on a long entry that does not match', () => {
     const started = Date.now();
     assert.strictEqual(matchesIgnorePattern('a'.repeat(200_000), ['a%a%a%a%a%a%a%a%a%a%b']), false);
@@ -338,23 +351,43 @@ describe('matchesIgnorePattern', () => {
   });
 });
 
-describe('normalizeIgnorePatterns', () => {
-  it('trims, drops empty patterns and keeps duplicates once', () => {
-    assert.deepStrictEqual(normalizeIgnorePatterns([' %a% ', '%a%', '', '  ', 'b']), { patterns: ['%a%', 'b'] });
+describe('normalizeIgnorePattern', () => {
+  it('trims the pattern', () => {
+    assert.deepStrictEqual(normalizeIgnorePattern(' %a% '), { pattern: '%a%' });
   });
 
-  it('refuses anything but an array of strings', () => {
-    assert.ok('error' in normalizeIgnorePatterns('boom'));
-    assert.ok('error' in normalizeIgnorePatterns(['ok', 42]));
+  it('refuses anything but a non-empty string', () => {
+    assert.ok('error' in normalizeIgnorePattern(42));
+    assert.ok('error' in normalizeIgnorePattern('   '));
   });
 
   it('refuses a pattern that would ignore every message', () => {
-    assert.ok('error' in normalizeIgnorePatterns(['%']));
-    assert.ok('error' in normalizeIgnorePatterns(['% %']));
+    assert.ok('error' in normalizeIgnorePattern('%'));
+    assert.ok('error' in normalizeIgnorePattern('% %'));
   });
 
-  it('refuses too many and too long patterns', () => {
-    assert.ok('error' in normalizeIgnorePatterns(Array.from({ length: 51 }, (_, i) => `p${i}`)));
-    assert.ok('error' in normalizeIgnorePatterns(['x'.repeat(501)]));
+  it('accepts an escaped percent sign as literal text', () => {
+    assert.deepStrictEqual(normalizeIgnorePattern('\\%'), { pattern: '\\%' });
+  });
+
+  it('refuses a too long pattern', () => {
+    assert.ok('error' in normalizeIgnorePattern('x'.repeat(501)));
+  });
+});
+
+describe('applyIgnorePatternChange', () => {
+  it('adds a pattern and removes one by its exact text', () => {
+    assert.deepStrictEqual(applyIgnorePatternChange(['a'], { add: 'b' }), { patterns: ['a', 'b'] });
+    assert.deepStrictEqual(applyIgnorePatternChange(['a', 'b'], { remove: 'a' }), { patterns: ['b'] });
+  });
+
+  it('keeps a pattern once in any case', () => {
+    assert.deepStrictEqual(applyIgnorePatternChange(['Timeout'], { add: 'timeout' }), { patterns: ['Timeout'] });
+  });
+
+  it('refuses more than the allowed number of patterns', () => {
+    const full = Array.from({ length: 50 }, (_, i) => `p${i}`);
+    assert.ok('error' in applyIgnorePatternChange(full, { add: 'one more' }));
+    assert.deepStrictEqual(applyIgnorePatternChange(full, { add: 'p0' }), { patterns: full });
   });
 });

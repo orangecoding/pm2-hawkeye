@@ -59,6 +59,39 @@ describe('log backfill ordering', () => {
     );
   });
 
+  it('starts a new entry for every flush-left line of a process without --time', () => {
+    const groups = groupLogLines(
+      [
+        { text: 'ERROR: Registration has not yet started', source: 'stdout' },
+        { text: 'ERROR: DB connection lost', source: 'stdout' },
+        { text: '    at db.js:1:1', source: 'stdout' },
+      ],
+      1,
+    );
+
+    assert.deepEqual(
+      groups.map((group) => group.log),
+      ['ERROR: Registration has not yet started', ['ERROR: DB connection lost', '    at db.js:1:1'].join('\n')],
+    );
+  });
+
+  it('counts a stderr entry without a level label as an error', () => {
+    const groups = groupLogLines(
+      [
+        { text: 'Error: boom', source: 'stderr' },
+        { text: '    at first.js:1:1', source: 'stderr' },
+        { text: 'plain output', source: 'stdout' },
+        { text: 'WARN: disk almost full', source: 'stderr' },
+      ],
+      1,
+    );
+
+    assert.deepEqual(
+      groups.map((group) => group.logLevel),
+      ['error', null, 'warn'],
+    );
+  });
+
   it('deduplicates stored boundary groups by occurrence count', () => {
     const boundary = Date.parse('2026-01-01T10:00:02.000Z');
     const repeated = 'same';

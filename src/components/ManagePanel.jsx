@@ -56,32 +56,47 @@ function Card({ id, title, hint, danger = false, children }) {
 /**
  * Row of the alerts card: patterns of log messages that never raise an alert
  * for this process, each removable, and a field to add one. The list comes
- * from the process list, the server stores every change.
+ * from the process list. Each change goes to the server as one pattern to add
+ * or remove, which it applies to the list it has stored.
  *
  * @param {{
  *   name: string,
  *   patterns: string[],
- *   onChange: (patterns: string[]) => Promise<boolean>,
- * }} props - `onChange` gets the complete new list.
+ *   onChange: (change: { add?: string, remove?: string }) => Promise<boolean>,
+ * }} props
  */
 function AlertIgnorePatterns({ name, patterns, onChange }) {
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
 
-  /** @param {string[]} next */
-  async function save(next) {
+  /**
+   * Send one change, with the controls disabled until it is answered.
+   *
+   * @param {{ add?: string, remove?: string }} change
+   * @returns {Promise<boolean>} True when the server stored the change.
+   */
+  async function save(change) {
     setBusy(true);
-    const stored = await onChange(next);
+    const stored = await onChange(change);
     setBusy(false);
     return stored;
   }
 
-  /** @param {React.FormEvent} e */
+  /**
+   * Add the pattern in the field. Matching ignores case, so a pattern the list
+   * holds in another spelling is not sent again. The field is cleared only if
+   * it still holds the pattern that was saved, so text typed meanwhile stays.
+   *
+   * @param {React.FormEvent} e
+   */
   async function add(e) {
     e.preventDefault();
     const pattern = draft.trim();
     if (!pattern) return;
-    if (patterns.includes(pattern) || (await save([...patterns, pattern]))) setDraft('');
+    const known = patterns.some((p) => p.toLowerCase() === pattern.toLowerCase());
+    if (known || (await save({ add: pattern }))) {
+      setDraft((current) => (current.trim() === pattern ? '' : current));
+    }
   }
 
   return (
@@ -89,11 +104,11 @@ function AlertIgnorePatterns({ name, patterns, onChange }) {
       <div className="card-row-text">
         <p className="card-row-label">
           Ignored messages
-          {patterns.length > 0 && <span className="tag">{patterns.length}</span>}
+          {patterns.length > 0 && <span className="tag num">{patterns.length}</span>}
         </p>
         <p className="card-row-hint">
           A log entry of {name} that contains one of these never raises an alert. It is still stored and shown under
-          Logs. <code>%</code> stands for any text, case is ignored.
+          Logs. <code>%</code> stands for any text, <code>\%</code> for a percent sign, case is ignored.
         </p>
       </div>
       {patterns.length > 0 && (
@@ -106,7 +121,7 @@ function AlertIgnorePatterns({ name, patterns, onChange }) {
                 className="btn btn--icon btn--sm"
                 aria-label={`Stop ignoring ${pattern}`}
                 disabled={busy}
-                onClick={() => save(patterns.filter((p) => p !== pattern))}
+                onClick={() => save({ remove: pattern })}
               >
                 <X size={13} />
               </button>
@@ -143,7 +158,7 @@ function AlertIgnorePatterns({ name, patterns, onChange }) {
  *   logsRetentionMs?: number,
  *   onToggleMonitoring: (pm2Name: string, currentlyMonitored: boolean) => void,
  *   onToggleAlerts: (pm2Name: string, alertsEnabled: boolean) => void,
- *   onSetAlertIgnorePatterns: (pm2Name: string, patterns: string[]) => Promise<boolean>,
+ *   onChangeAlertIgnorePatterns: (pm2Name: string, change: { add?: string, remove?: string }) => Promise<boolean>,
  *   onOpenAlerting: () => void,
  *   actions: object[],
  *   logLevel: { supported: boolean|null, level: string|null, busy: boolean },
@@ -163,7 +178,7 @@ export default function ManagePanel({
   logsRetentionMs = 14 * 24 * 60 * 60 * 1000,
   onToggleMonitoring,
   onToggleAlerts,
-  onSetAlertIgnorePatterns,
+  onChangeAlertIgnorePatterns,
   onOpenAlerting,
   actions,
   logLevel,
@@ -215,7 +230,7 @@ export default function ManagePanel({
           {isMonitored ? (
             <ConfirmButton
               label="Turn off"
-              question={`Delete all stored history for ${name}?`}
+              question={`Delete all stored history and alert settings for ${name}?`}
               variant="danger"
               choices={[{ label: 'Delete history', danger: true, onConfirm: () => onToggleMonitoring(name, true) }]}
             />
@@ -261,7 +276,7 @@ export default function ManagePanel({
           <AlertIgnorePatterns
             name={name}
             patterns={selectedProcess.alertIgnorePatterns ?? []}
-            onChange={(patterns) => onSetAlertIgnorePatterns(name, patterns)}
+            onChange={(change) => onChangeAlertIgnorePatterns(name, change)}
           />
         )}
       </Card>

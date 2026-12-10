@@ -478,15 +478,18 @@ Open a monitored process and go to its **Manage** tab. The **Alerts** switch und
 
 Some processes log errors you already know about and do not want to be woken up for. Under **Ignored messages**, right below the **Alerts** switch, you add patterns for that process. A log entry that matches one of them never raises an alert, it is still stored and shown under **Logs**.
 
-A pattern matches wherever it appears in the log entry, case is ignored. `%` stands for any text, including line breaks, so a pattern can reach across the lines of one entry (a pretty printed JSON error, a stack trace). Everything else is taken literally.
+A pattern matches wherever it appears in the log entry, case is ignored. `%` stands for any text, including line breaks, so a pattern can reach across the lines of one entry (a pretty printed JSON error, a stack trace). `\%` matches a percent sign. Everything else is taken literally, except that spaces at the start and end of a pattern are dropped when you add it.
 
 | Pattern | Ignores |
 |---|---|
 | `Registration has not yet started` | every entry that contains this text |
 | `%Registration%not%started%` | `Registration has not yet started`, `registration not started`, ... |
 | `ECONNRESET%payment-api` | `ECONNRESET` followed later in the entry by `payment-api` |
+| `disk usage above 90\%` | `disk usage above 90%`, but not `disk usage above 95%` |
 
-A pattern made of nothing but `%` would ignore everything and is refused, switch alerts off instead.
+A pattern made of nothing but `%` would ignore everything and is refused, switch alerts off instead. Matching the same text in another case counts as the same pattern, so it is kept once.
+
+The patterns belong to the monitoring record of the process: turning monitoring off deletes them together with the stored history and the alerts switch.
 
 
 ---

@@ -928,8 +928,16 @@ export default function App() {
 
         // Optimistically flip isMonitored in the local process list so the UI
         // updates immediately without waiting for the next WebSocket tick.
+        // Turning monitoring off deletes the monitoring record and with it the
+        // alert settings, and turning it on starts a fresh one, so both reset
+        // them here too: a stale list kept on screen would otherwise be the
+        // base of the next pattern change.
         const newMonitored = !currentlyMonitored;
-        setProcesses((prev) => prev.map((p) => (p.name === pm2Name ? { ...p, isMonitored: newMonitored } : p)));
+        setProcesses((prev) =>
+          prev.map((p) =>
+            p.name === pm2Name ? { ...p, isMonitored: newMonitored, alertsEnabled: true, alertIgnorePatterns: [] } : p,
+          ),
+        );
       } catch (toggleError) {
         setError(toggleError.message);
       }
@@ -968,23 +976,29 @@ export default function App() {
   );
 
   /**
-   * Replace the patterns of log messages that never raise an alert for a
-   * monitored process. Not optimistic: the server trims the patterns and drops
-   * duplicates, so the list shown is the one it stored.
+   * Add or remove one pattern of log messages that never raise an alert for
+   * a monitored process. The server applies the change to the list it has
+   * stored, so a change made meanwhile in another tab is kept, and answers
+   * with the stored list, which replaces the local one. Not optimistic: the
+   * server trims and validates the pattern.
    *
    * @param {string} pm2Name - The PM2 process name.
-   * @param {string[]} alertIgnorePatterns - The complete new list.
-   * @returns {Promise<boolean>} True when the server stored the list.
+   * @param {{ add?: string, remove?: string }} change - One pattern to add or to remove.
+   * @returns {Promise<boolean>} True when the server stored the change.
    */
-  const onSetAlertIgnorePatterns = useCallback(
-    async (pm2Name, alertIgnorePatterns) => {
+  const onChangeAlertIgnorePatterns = useCallback(
+    async (pm2Name, change) => {
       if (!csrfToken) return false;
       try {
         const result = await fetchWithCsrf('/api/notification-prefs', {
           onCsrfRefresh: refreshCsrf,
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pm2Name, alertIgnorePatterns }),
+          body: JSON.stringify({
+            pm2Name,
+            ...(change.add !== undefined && { addAlertIgnorePattern: change.add }),
+            ...(change.remove !== undefined && { removeAlertIgnorePattern: change.remove }),
+          }),
         });
         setProcesses((prev) =>
           prev.map((p) => (p.name === pm2Name ? { ...p, alertIgnorePatterns: result.alertIgnorePatterns } : p)),
@@ -1176,7 +1190,7 @@ export default function App() {
               logsRetentionMs={appConfig?.logsRetentionMs}
               onToggleMonitoring={onToggleMonitoring}
               onToggleAlerts={onToggleAlerts}
-              onSetAlertIgnorePatterns={onSetAlertIgnorePatterns}
+              onChangeAlertIgnorePatterns={onChangeAlertIgnorePatterns}
               onOpenAlerting={() => setSettingsPage('Alerting')}
               actions={actions}
               logLevel={logLevel}

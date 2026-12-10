@@ -16,7 +16,12 @@ import { fileURLToPath } from 'node:url';
 import app from '../lib/transport/server.js';
 import config from '../lib/config.js';
 import { getDb } from '../lib/storage/db.js';
-import { addMonitored, getAlertIgnorePatterns, getAlertsEnabled } from '../lib/storage/monitoringStorage.js';
+import {
+  addMonitored,
+  getAlertPrefs,
+  getAlertsEnabled,
+  setAlertIgnorePatterns,
+} from '../lib/storage/monitoringStorage.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -335,44 +340,99 @@ describe('POST /api/notification-prefs', () => {
     expect(res.body.alertsEnabled).to.equal(false);
   });
 
-  it('stores ignore patterns and answers with the trimmed list', async () => {
+  /**
+   * Send a notification-prefs change with a fresh session.
+   *
+   * @param {object} body
+   * @returns {Promise<import('supertest').Response>}
+   */
+  async function postPrefs(body) {
+    const { cookie, csrfToken } = await getAuthSession();
+    return request(app).post('/api/notification-prefs').set('Cookie', cookie).set('X-CSRF-Token', csrfToken).send(body);
+  }
+
+  it('adds an ignore pattern and answers with the stored list', async () => {
     addMonitored('pref-ignore-app');
 
-    const { cookie, csrfToken } = await getAuthSession();
-    const res = await request(app)
-      .post('/api/notification-prefs')
-      .set('Cookie', cookie)
-      .set('X-CSRF-Token', csrfToken)
-      .send({ pm2Name: 'pref-ignore-app', alertIgnorePatterns: [' %Registration%not yet started% ', ''] });
+    const res = await postPrefs({
+      pm2Name: 'pref-ignore-app',
+      addAlertIgnorePattern: ' %Registration%not yet started% ',
+    });
 
     expect(res.status).to.equal(200);
     expect(res.body.alertIgnorePatterns).to.deep.equal(['%Registration%not yet started%']);
     expect(res.body).to.not.have.property('alertsEnabled');
-    expect(getAlertIgnorePatterns('pref-ignore-app')).to.deep.equal(['%Registration%not yet started%']);
+    expect(getAlertPrefs('pref-ignore-app').ignorePatterns).to.deep.equal(['%Registration%not yet started%']);
     expect(getAlertsEnabled('pref-ignore-app')).to.equal(true);
+  });
+
+  it('applies a change to the stored list, so a change made elsewhere is kept', async () => {
+    addMonitored('pref-ignore-app');
+    setAlertIgnorePatterns('pref-ignore-app', ['first']);
+
+    // A client still showing an empty list adds a second pattern.
+    const res = await postPrefs({ pm2Name: 'pref-ignore-app', addAlertIgnorePattern: 'second' });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.alertIgnorePatterns).to.deep.equal(['first', 'second']);
+  });
+
+  it('removes one ignore pattern and keeps the others', async () => {
+    addMonitored('pref-ignore-app');
+    setAlertIgnorePatterns('pref-ignore-app', ['first', 'second']);
+
+    const res = await postPrefs({ pm2Name: 'pref-ignore-app', removeAlertIgnorePattern: 'first' });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.alertIgnorePatterns).to.deep.equal(['second']);
+    expect(getAlertPrefs('pref-ignore-app').ignorePatterns).to.deep.equal(['second']);
+  });
+
+  it('does not add a pattern the list holds in another spelling', async () => {
+    addMonitored('pref-ignore-app');
+    setAlertIgnorePatterns('pref-ignore-app', ['Timeout']);
+
+    const res = await postPrefs({ pm2Name: 'pref-ignore-app', addAlertIgnorePattern: 'timeout' });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.alertIgnorePatterns).to.deep.equal(['Timeout']);
   });
 
   it('rejects an ignore pattern that would ignore every message', async () => {
     addMonitored('pref-ignore-app');
 
-    const { cookie, csrfToken } = await getAuthSession();
-    const res = await request(app)
-      .post('/api/notification-prefs')
-      .set('Cookie', cookie)
-      .set('X-CSRF-Token', csrfToken)
-      .send({ pm2Name: 'pref-ignore-app', alertIgnorePatterns: ['%'] });
+    const res = await postPrefs({ pm2Name: 'pref-ignore-app', addAlertIgnorePattern: '%' });
 
     expect(res.status).to.equal(400);
-    expect(getAlertIgnorePatterns('pref-ignore-app')).to.deep.equal([]);
+    expect(getAlertPrefs('pref-ignore-app').ignorePatterns).to.deep.equal([]);
+  });
+
+  it('answers 404 to a pattern change for a process that is not monitored', async () => {
+    const res = await postPrefs({ pm2Name: 'not-monitored', addAlertIgnorePattern: 'boom' });
+
+    expect(res.status).to.equal(404);
+  });
+
+  it('stores nothing when one part of a combined change is invalid', async () => {
+    addMonitored('pref-ignore-app');
+    setAlertIgnorePatterns(
+      'pref-ignore-app',
+      Array.from({ length: 50 }, (_, i) => `p${i}`),
+    );
+
+    const res = await postPrefs({
+      pm2Name: 'pref-ignore-app',
+      alertsEnabled: false,
+      addAlertIgnorePattern: 'one more',
+    });
+
+    expect(res.status).to.equal(400);
+    expect(getAlertsEnabled('pref-ignore-app')).to.equal(true);
+    expect(getAlertPrefs('pref-ignore-app').ignorePatterns).to.have.length(50);
   });
 
   it('rejects a request that changes nothing', async () => {
-    const { cookie, csrfToken } = await getAuthSession();
-    const res = await request(app)
-      .post('/api/notification-prefs')
-      .set('Cookie', cookie)
-      .set('X-CSRF-Token', csrfToken)
-      .send({ pm2Name: 'pref-test-app' });
+    const res = await postPrefs({ pm2Name: 'pref-test-app' });
 
     expect(res.status).to.equal(400);
   });
