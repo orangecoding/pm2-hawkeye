@@ -5,7 +5,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { formatBytes } from '../services/format.js';
-import { deploymentKey, offlineStatus } from '../services/deployment.js';
+import { deploymentKey, offlineStatus, versionLabel } from '../services/deployment.js';
 import { GitBranch, MagnifyingGlass, Record, SquaresFour } from './Icon.jsx';
 
 /** Tag shown on a not-running process, by PM2 status. */
@@ -26,9 +26,10 @@ const OFFLINE_ROWS = {
 };
 
 /**
- * Sidebar row: state dot, name and, on the right, either the live CPU and
- * memory (running) or a status tag (not running). One button with nothing
- * nested in it, so the whole row is one target.
+ * Sidebar row: state dot, name, for a deployed app its live version, and on
+ * the right either the live CPU and memory (running) or a status tag (not
+ * running). One button with nothing nested in it, so the whole row is one
+ * target.
  *
  * @param {{
  *   rowKey: number|string,
@@ -37,12 +38,13 @@ const OFFLINE_ROWS = {
  *   isRunning: boolean,
  *   isSelected: boolean,
  *   isDeployed: boolean,
+ *   version?: string|null,
  *   meta?: { cpu: number|null, memory: number|null, isMonitored: boolean },
  *   tag?: { label: string, tone: string },
  *   onSelect: (key: number|string) => void,
- * }} props
+ * }} props - `version` is the label of the deployed version, see versionLabel.
  */
-function Row({ rowKey, name, dot, isRunning, isSelected, isDeployed, meta, tag, onSelect }) {
+function Row({ rowKey, name, dot, isRunning, isSelected, isDeployed, version, meta, tag, onSelect }) {
   return (
     <button
       type="button"
@@ -55,8 +57,12 @@ function Row({ rowKey, name, dot, isRunning, isSelected, isDeployed, meta, tag, 
       <span className="process-item-name">
         <span className="process-item-label">{name}</span>
         {isDeployed && (
-          <span className="process-item-deployed" title="Deployed by Hawkeye">
+          <span
+            className="process-item-deployed"
+            title={version ? `Deployed by Hawkeye, ${version}` : 'Deployed by Hawkeye'}
+          >
             <GitBranch size={10} weight="bold" aria-label="Deployed by Hawkeye" />
+            {version && <span className="process-item-version">{version}</span>}
           </span>
         )}
       </span>
@@ -92,18 +98,20 @@ function Row({ rowKey, name, dot, isRunning, isSelected, isDeployed, meta, tag, 
  *   processes: object[],
  *   selection: number|string|null,
  *   onSelect: (key: number|string|null) => void,
- *   deployedNames?: Set<string>,
+ *   deployedVersions?: Map<string, string|null>,
  *   offlineDeployments: object[],
  *   attentionCount: number,
  *   drawerOpen?: boolean,
  * }} props - `selection` is null while the Overview shows, a pm_id or orphan
  *   name for a process, or a `deployment:<id>` key for an offline deployment.
+ *   `deployedVersions` maps the PM2 name of every app Hawkeye deployed to
+ *   the label of its live version, null while it is unknown.
  */
 export default function ProcessList({
   processes,
   selection,
   onSelect,
-  deployedNames = new Set(),
+  deployedVersions = new Map(),
   offlineDeployments = [],
   attentionCount,
   drawerOpen = false,
@@ -124,7 +132,8 @@ export default function ProcessList({
           name: p.name,
           dot: status,
           isRunning: status === 'online',
-          isDeployed: deployedNames.has(p.name),
+          isDeployed: deployedVersions.has(p.name),
+          version: deployedVersions.get(p.name) ?? null,
           meta: { cpu: p.cpu, memory: p.memory, isMonitored: p.isMonitored },
           tag: STATUS_TAGS[status] ?? {
             label: status ? status[0].toUpperCase() + status.slice(1) : 'Unknown',
@@ -140,12 +149,13 @@ export default function ProcessList({
           dot: look.dot,
           isRunning: false,
           isDeployed: true,
+          version: versionLabel(d.deploys?.[0]),
           tag: { label: look.label, tone: look.tone },
         };
       }),
     ].filter((row) => matches(row.name));
     return { running: rows.filter((r) => r.isRunning), notRunning: rows.filter((r) => !r.isRunning) };
-  }, [processes, offlineDeployments, deployedNames, query]);
+  }, [processes, offlineDeployments, deployedVersions, query]);
 
   /**
    * Render one titled group of rows.
@@ -169,6 +179,7 @@ export default function ProcessList({
             isRunning={row.isRunning}
             isSelected={String(row.key) === selectedStr}
             isDeployed={row.isDeployed}
+            version={row.version}
             meta={row.isRunning ? row.meta : undefined}
             tag={row.isRunning ? undefined : row.tag}
             onSelect={onSelect}

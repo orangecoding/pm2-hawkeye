@@ -27,6 +27,7 @@ import {
   isRunActive,
   recordDeployEvent,
   startRun,
+  versionLabel,
 } from '../services/deployment.js';
 import { IconContext, ICON_DEFAULTS, Eye, GearSix, List, Plus, SignOut } from './Icon.jsx';
 
@@ -347,12 +348,15 @@ export default function App() {
   );
 
   /**
-   * Names of PM2 processes that Hawkeye deployed, so the sidebar can mark them.
-   * Nothing distinguished them from processes started by hand before.
+   * PM2 names of the apps Hawkeye deployed, each with the label of its live
+   * version (null while unknown), so the sidebar can mark them and show it.
    *
-   * @type {Set<string>}
+   * @type {Map<string, string|null>}
    */
-  const deployedNames = useMemo(() => new Set(deployments.map((d) => d.pm2_name)), [deployments]);
+  const deployedVersions = useMemo(
+    () => new Map(deployments.map((d) => [d.pm2_name, versionLabel(d.deploys?.[0])])),
+    [deployments],
+  );
 
   /**
    * Deployments that exist in the DB but have no PM2 process. They are listed
@@ -1175,6 +1179,7 @@ export default function App() {
               isMonitored={isSelectedMonitored}
               metricsRetentionMs={appConfig?.metricsRetentionMs}
               memoryLimit={selectedDeployment?.pm2_options?.max_memory_restart}
+              deploys={selectedDeployment ? (selectedDeployment.deploys ?? []) : null}
               onEnableMonitoring={() => onToggleMonitoring(selectedProcess.name, false)}
               onShowHost={showHost}
             />
@@ -1301,7 +1306,7 @@ export default function App() {
           processes={processes}
           selection={selection}
           onSelect={(key) => select(key)}
-          deployedNames={deployedNames}
+          deployedVersions={deployedVersions}
           offlineDeployments={offlineDeployments}
           attentionCount={attentionItems.length}
           drawerOpen={drawerOpen}

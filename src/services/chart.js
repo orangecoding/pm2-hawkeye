@@ -159,3 +159,48 @@ export function findPeak(samples) {
   }
   return peak;
 }
+
+/**
+ * Width a marker label may take, in px; the label is cut to it. Labels are
+ * placed by this width, so two never overlap.
+ */
+export const MARKER_LABEL_PX = 64;
+
+/** Space kept between two marker labels, in px. */
+const MARKER_LABEL_GAP_PX = 6;
+
+/** Past this share of the width a marker label sits left of its line. */
+const MARKER_FLIP_AT = 0.8;
+
+/**
+ * Place event markers, such as deploys, on the time axis of a chart.
+ *
+ * Markers outside `t0`..`t1` are dropped. A label runs right of its line, or
+ * left of it near the right edge (`align: 'end'`). Labels that would overlap
+ * keep the newer one: walking from the newest marker back, a marker whose
+ * label would run into the last one placed is drawn without its label.
+ *
+ * @param {{ t: number, label: string }[]} markers
+ * @param {number} t0 - Left edge of the chart, Unix ms.
+ * @param {number} t1 - Right edge of the chart, Unix ms.
+ * @param {number} widthPx - Plot width in px.
+ * @returns {{ t: number, label: string, pct: number, showLabel: boolean, align: 'start'|'end' }[]}
+ *   Oldest first.
+ */
+export function placeMarkers(markers, t0, t1, widthPx) {
+  const span = t1 - t0 || 1;
+  let placedLeft = Infinity;
+  return markers
+    .filter((m) => m.t >= t0 && m.t <= t1)
+    .sort((a, b) => b.t - a.t)
+    .map((m) => {
+      const share = (m.t - t0) / span;
+      const px = share * widthPx;
+      const align = share > MARKER_FLIP_AT ? 'end' : 'start';
+      const left = align === 'end' ? px - MARKER_LABEL_PX : px;
+      const showLabel = left + MARKER_LABEL_PX + MARKER_LABEL_GAP_PX <= placedLeft;
+      if (showLabel) placedLeft = left;
+      return { ...m, pct: share * 100, showLabel, align };
+    })
+    .reverse();
+}

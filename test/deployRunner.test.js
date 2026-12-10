@@ -22,7 +22,11 @@ import {
   runDeploy,
   getDeployRun,
   exitMessage,
+  readDeployedRevision,
 } from '../lib/service/deployRunner.js';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import config from '../lib/config.js';
 
@@ -592,6 +596,38 @@ describe('deployRunner validators', () => {
 
     it('returns null for a deployment that has not run since the start', () => {
       assert.equal(getDeployRun('00000000-0000-4000-8000-000000000000'), null);
+    });
+  });
+
+  describe('readDeployedRevision', () => {
+    let dir;
+
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-revision-'));
+    });
+
+    afterEach(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('reads the head commit and the package.json version', async () => {
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'app', version: ' 2.3.1 ' }));
+      const git = (...args) =>
+        execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+          encoding: 'utf8',
+        });
+      git('init', '--quiet');
+      git('add', '.');
+      git('commit', '--quiet', '-m', 'init');
+      const head = git('rev-parse', 'HEAD').trim();
+
+      assert.deepEqual(await readDeployedRevision(dir), { commit: head, version: '2.3.1' });
+    });
+
+    it('answers null for what a directory does not have', async () => {
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'app' }));
+      assert.deepEqual(await readDeployedRevision(dir), { commit: null, version: null });
+      assert.deepEqual(await readDeployedRevision(path.join(dir, 'missing')), { commit: null, version: null });
     });
   });
 

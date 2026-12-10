@@ -105,6 +105,37 @@ export function offlineStatus(deployment) {
 }
 
 /**
+ * Short name of a deployed revision: the package.json version with a `v`
+ * (`v1.4.2`), or the short commit SHA when the app has no version.
+ *
+ * @param {{ version?: string|null, commit_sha?: string|null } | null | undefined} deploy -
+ *   One entry of a deployment's `deploys`.
+ * @returns {string|null} Null when neither is known.
+ */
+export function versionLabel(deploy) {
+  if (deploy?.version) return /^v\d/i.test(deploy.version) ? deploy.version : `v${deploy.version}`;
+  return deploy?.commit_sha ? deploy.commit_sha.slice(0, 7) : null;
+}
+
+/** How a deploy was started, by `triggered_by` of a deploy history entry. */
+const TRIGGERS = {
+  watcher: { label: 'Auto', title: 'Deployed by the branch watcher after a new commit' },
+  manual: { label: 'Manual', title: 'Deployed by hand from Hawkeye' },
+  mcp: { label: 'MCP', title: 'Deployed by an MCP client' },
+};
+
+/**
+ * Label and explanation of who started a deploy.
+ *
+ * @param {string|null|undefined} triggeredBy - `triggered_by` of a deploy history entry.
+ * @returns {{ label: string, title: string }} An entry recorded from disk for
+ *   a deploy older than the history has no trigger and reads `Earlier`.
+ */
+export function deployTrigger(triggeredBy) {
+  return TRIGGERS[triggeredBy] ?? { label: 'Earlier', title: 'Deployed before Hawkeye recorded who started deploys' };
+}
+
+/**
  * Summarise how PM2 runs a deployment, e.g. `fork mode, 1 instance, restarts
  * above 300 MB`.
  *

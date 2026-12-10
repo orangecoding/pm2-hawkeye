@@ -72,6 +72,8 @@
   /* hover / focus marker */
   --chart-threshold: rgba(248, 113, 113, 0.7);
   /* a limit such as max_memory_restart */
+  --chart-marker: rgba(255, 255, 255, 0.3);
+  /* an event such as a deploy */
   /* ── Shape lock: two radii only ──────────────────────────────────────── */
   --r-1: 0.25rem;
   /* controls: buttons, inputs, pills, chips */
@@ -110,7 +112,7 @@
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Menlo', 'Consolas', monospace;
   /* ── Fixed chrome heights ────────────────────────────────────────────── */
   --topbar-h: 3rem;
-  --sidebar-w: 15rem;
+  --sidebar-w: 17.5rem;
   --footer-h: 2rem;
 }
 /* ── Reset & base typography ────────────────────────────────────────────── */
@@ -918,6 +920,37 @@ h4 {
   background: var(--chart-crosshair);
   pointer-events: none;
 }
+/* An event on the time axis, such as a deploy: a dashed vertical line with
+   its label at the top. Never takes the pointer, so hovering reads through. */
+.ts-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 0.0625rem dashed var(--chart-marker);
+  pointer-events: none;
+}
+.ts-marker-label {
+  position: absolute;
+  top: 0;
+  box-sizing: border-box;
+  padding: 0 var(--s-1);
+  border-radius: var(--r-1);
+  background: var(--bg-2);
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  line-height: 1rem;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ts-marker-label[data-align='start'] {
+  left: var(--s-1);
+}
+.ts-marker-label[data-align='end'] {
+  right: var(--s-1);
+}
 .ts-threshold {
   position: absolute;
   left: 0;
@@ -1456,8 +1489,18 @@ h4 {
 .process-item-deployed {
   display: flex;
   align-items: center;
+  gap: var(--s-1);
   flex-shrink: 0;
   color: var(--muted);
+}
+.process-item-version {
+  max-width: 6rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 400;
 }
 .process-item-meta {
   display: flex;
@@ -1488,7 +1531,7 @@ h4 {
     top: var(--topbar-h);
     bottom: 0;
     left: 0;
-    width: min(17rem, 82vw);
+    width: min(19.5rem, 86vw);
     z-index: 50;
     transform: translateX(-100%);
     /* Hidden once it has slid out, so keyboard focus and screen readers skip
@@ -2174,6 +2217,100 @@ h4 {
 .chart-card--small {
   gap: var(--s-3);
   padding: var(--s-3) var(--s-4);
+}
+/* ── Deploy timeline ────────────────────────────────────────────────────────
+   The last deploys of a process on one horizontal line, oldest left, the
+   live one right. Spans the whole row of the metrics grid.
+   ───────────────────────────────────────────────────────────────────────── */
+.deploy-timeline-card {
+  grid-column: 1 / -1;
+}
+.deploy-timeline-empty {
+  margin: var(--s-3) 0 0;
+}
+.deploy-timeline {
+  display: grid;
+  margin: var(--s-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.deploy-timeline-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  min-width: 0;
+  padding-right: var(--s-3);
+}
+.deploy-timeline-item::before {
+  content: '';
+  position: absolute;
+  top: 0.3125rem;
+  left: 0.75rem;
+  right: 0;
+  border-top: 0.0625rem solid var(--border-strong);
+}
+.deploy-timeline-item[data-live='true']::before {
+  border-top-style: dashed;
+  border-top-color: var(--border);
+}
+.deploy-timeline-dot {
+  position: relative;
+  width: 0.6875rem;
+  height: 0.6875rem;
+  margin-bottom: var(--s-2);
+  border: 0.125rem solid var(--muted);
+  border-radius: 50%;
+  background: var(--bg-2);
+}
+[data-live='true'] > .deploy-timeline-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.deploy-timeline-version {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.deploy-timeline-version .num {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-live='true'] > .deploy-timeline-version {
+  color: var(--text);
+}
+.deploy-timeline-sha {
+  font-size: 0.6875rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+.deploy-timeline-live {
+  font-family: var(--font-ui);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+.deploy-timeline-time {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.deploy-timeline-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  font-size: 0.75rem;
+  color: var(--muted);
 }
 /* ── Metrics panel ──────────────────────────────────────────────────────── */
 .metrics-panel {

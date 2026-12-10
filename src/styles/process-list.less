@@ -184,12 +184,24 @@
 }
 
 // Marks processes Hawkeye deployed, so they are distinguishable from ones
-// started by hand on the command line.
+// started by hand on the command line, and names the version that is live.
+// The name gives way first: the version never shrinks.
 .process-item-deployed {
   display: flex;
   align-items: center;
+  gap: var(--s-1);
   flex-shrink: 0;
   color: var(--muted);
+}
+
+.process-item-version {
+  max-width: 6rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 400;
 }
 
 .process-item-meta {
@@ -225,7 +237,7 @@
     top: var(--topbar-h);
     bottom: 0;
     left: 0;
-    width: min(17rem, 82vw);
+    width: min(19.5rem, 86vw);
     z-index: 50;
     transform: translateX(-100%);
     /* Hidden once it has slid out, so keyboard focus and screen readers skip

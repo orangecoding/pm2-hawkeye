@@ -22,6 +22,9 @@ import {
   getWatchedDeployments,
   updateWatchState,
   updateDeployment,
+  recordDeploy,
+  getDeploymentsWithoutHistory,
+  purgeOldDeployHistory,
 } from '../lib/storage/deploymentStorage.js';
 
 function cleanDb() {
@@ -178,6 +181,80 @@ describe('deploymentStorage', () => {
       updateWatchState(id, { lastCheckedAt: 5678, lastCommit: 'abc', lastError: null });
       row = getDeploymentById(id);
       assert.equal(row.watch_last_error, null);
+    });
+  });
+  describe('deploy history', () => {
+    const HOUR = 3_600_000;
+
+    it('getAllDeployments lists the deploys of each deployment, newest first', () => {
+      const { id } = createDeployment(baseOpts());
+      createDeployment(baseOpts({ pm2Name: 'other-app' }));
+      recordDeploy(id, { deployedAt: 1000, commit: 'a'.repeat(40), version: '1.0.0', triggeredBy: 'manual' });
+      recordDeploy(id, { deployedAt: 2000, commit: 'b'.repeat(40), version: '1.1.0', triggeredBy: 'watcher' });
+
+      const all = getAllDeployments();
+      const deployed = all.find((d) => d.id === id);
+      assert.deepEqual(deployed.deploys, [
+        { deployed_at: 2000, commit_sha: 'b'.repeat(40), version: '1.1.0', triggered_by: 'watcher' },
+        { deployed_at: 1000, commit_sha: 'a'.repeat(40), version: '1.0.0', triggered_by: 'manual' },
+      ]);
+      assert.deepEqual(all.find((d) => d.pm2_name === 'other-app').deploys, []);
+    });
+
+    it('deleting a deployment deletes its history', () => {
+      const { id } = createDeployment(baseOpts());
+      recordDeploy(id, { commit: null, version: '1.0.0', triggeredBy: 'mcp' });
+      deleteDeployment(id);
+      const left = getDb().prepare('SELECT COUNT(*) AS n FROM deployment_history').get().n;
+      assert.equal(left, 0);
+    });
+
+    it('getDeploymentsWithoutHistory returns deployed records that have no history', () => {
+      const { id: neverDeployed } = createDeployment(baseOpts({ pm2Name: 'never' }));
+      const { id: withHistory } = createDeployment(baseOpts({ pm2Name: 'with-history' }));
+      const { id: withoutHistory } = createDeployment(baseOpts({ pm2Name: 'without-history' }));
+      updateLastDeployed(withHistory);
+      updateLastDeployed(withoutHistory);
+      recordDeploy(withHistory, { commit: null, version: '2.0.0', triggeredBy: 'manual' });
+
+      const ids = getDeploymentsWithoutHistory().map((d) => d.id);
+      assert.deepEqual(ids, [withoutHistory]);
+      assert.ok(!ids.includes(neverDeployed));
+    });
+
+    it('purgeOldDeployHistory drops expired deploys but keeps the newest three', () => {
+      const { id } = createDeployment(baseOpts());
+      const now = Date.now();
+      for (const hoursAgo of [50, 40, 30, 28, 1]) {
+        recordDeploy(id, {
+          deployedAt: now - hoursAgo * HOUR,
+          commit: null,
+          version: `${hoursAgo}`,
+          triggeredBy: 'manual',
+        });
+      }
+
+      const deleted = purgeOldDeployHistory(24 * HOUR, 3);
+
+      assert.equal(deleted, 2);
+      const versions = getAllDeployments()[0].deploys.map((d) => d.version);
+      assert.deepEqual(versions, ['1', '28', '30']);
+    });
+
+    it('purgeOldDeployHistory keeps every deploy inside the window', () => {
+      const { id } = createDeployment(baseOpts());
+      const now = Date.now();
+      for (const hoursAgo of [5, 4, 3, 2, 1]) {
+        recordDeploy(id, {
+          deployedAt: now - hoursAgo * HOUR,
+          commit: null,
+          version: `${hoursAgo}`,
+          triggeredBy: 'manual',
+        });
+      }
+
+      assert.equal(purgeOldDeployHistory(24 * HOUR, 3), 0);
+      assert.equal(getAllDeployments()[0].deploys.length, 5);
     });
   });
 });

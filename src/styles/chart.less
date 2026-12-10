@@ -79,6 +79,40 @@
   pointer-events: none;
 }
 
+/* An event on the time axis, such as a deploy: a dashed vertical line with
+   its label at the top. Never takes the pointer, so hovering reads through. */
+.ts-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 0.0625rem dashed var(--chart-marker);
+  pointer-events: none;
+}
+
+.ts-marker-label {
+  position: absolute;
+  top: 0;
+  box-sizing: border-box;
+  padding: 0 var(--s-1);
+  border-radius: var(--r-1);
+  background: var(--bg-2);
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  line-height: 1rem;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+
+  &[data-align='start'] {
+    left: var(--s-1);
+  }
+  &[data-align='end'] {
+    right: var(--s-1);
+  }
+}
+
 .ts-threshold {
   position: absolute;
   left: 0;

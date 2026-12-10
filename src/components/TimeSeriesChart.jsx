@@ -4,7 +4,15 @@
  */
 
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { formatChartTime, hourTicks, niceCeil, sampleAt } from '../services/chart.js';
+import {
+  MARKER_LABEL_PX,
+  formatChartTime,
+  formatClock,
+  hourTicks,
+  niceCeil,
+  placeMarkers,
+  sampleAt,
+} from '../services/chart.js';
 
 /** Space kept free above the highest and below the lowest value, in px. */
 const PAD = 4;
@@ -70,6 +78,9 @@ function LineKey({ color, dashed }) {
  * In `compact` mode there are no axes, only a baseline, and the tooltip sits
  * above the plot.
  *
+ * `markers` draws events, such as deploys, as vertical lines with a short
+ * label at the top (see {@link placeMarkers}); they never take the pointer.
+ *
  * @param {{
  *   series: { name: string, color: string, samples: { t: number, v: number }[], dashed?: boolean, area?: boolean }[],
  *   height: number,
@@ -80,6 +91,7 @@ function LineKey({ color, dashed }) {
  *   threshold?: { value: number, label: string } | null,
  *   compact?: boolean,
  *   axisWidth?: number,
+ *   markers?: { t: number, label: string }[],
  *   label: string,
  * }} props - `height` in px (120 host, 160 process, 56 compact). Without
  *   `max` the Y axis ends at a nice ceiling of the data (and threshold); it
@@ -99,6 +111,7 @@ export default function TimeSeriesChart({
   threshold = null,
   compact = false,
   axisWidth = 32,
+  markers = [],
   label,
 }) {
   const wrapRef = useRef(null);
@@ -148,8 +161,13 @@ export default function TimeSeriesChart({
           .map((s) => ({ ...s, sample: s === series[0] ? primary[index] : sampleAt(s.samples, hoverT) }))
           .filter((s) => s.sample);
 
+  const placedMarkers = placeMarkers(markers, t0, t1, width);
+  const markerText = placedMarkers.map((m) => `${m.label} at ${formatClock(m.t)}`).join(', ');
+
   const current = primary.at(-1).v;
-  const ariaLabel = `${label}, now ${formatValue(current)}. Use the arrow keys to read values.`;
+  const ariaLabel = `${label}, now ${formatValue(current)}.${
+    markerText ? ` Marked: ${markerText}.` : ''
+  } Use the arrow keys to read values.`;
 
   /**
    * Snap the hover to the sample nearest the pointer.
@@ -243,6 +261,17 @@ export default function TimeSeriesChart({
           </svg>
         )}
       </div>
+
+      {width > 0 &&
+        placedMarkers.map((m) => (
+          <div key={m.t} className="ts-marker" style={{ left: `${m.pct}%` }} aria-hidden="true">
+            {m.showLabel && (
+              <span className="ts-marker-label" data-align={m.align} style={{ maxWidth: MARKER_LABEL_PX }}>
+                {m.label}
+              </span>
+            )}
+          </div>
+        ))}
 
       {threshold && threshold.value <= top && (
         <div className="ts-threshold" style={{ top: yPx(threshold.value) }} aria-hidden="true">

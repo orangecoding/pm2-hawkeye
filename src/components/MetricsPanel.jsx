@@ -7,7 +7,18 @@ import React from 'react';
 import TimeSeriesChart from './TimeSeriesChart.jsx';
 import { Info } from './Icon.jsx';
 import { byteAxisUnit, findPeak, formatClock, niceCeil } from '../services/chart.js';
-import { formatBytes, formatMetricValue, formatShortDuration, parseMemorySize } from '../services/format.js';
+import { deployTrigger, versionLabel } from '../services/deployment.js';
+import {
+  formatAgo,
+  formatBytes,
+  formatDateTime,
+  formatMetricValue,
+  formatShortDuration,
+  parseMemorySize,
+} from '../services/format.js';
+
+/** How many deploys the timeline tile shows. */
+const TIMELINE_DEPLOYS = 3;
 
 /**
  * Extend a stored series with the live value at `now`.
@@ -121,8 +132,76 @@ function ProcessChartCard({ id, label, value, peak, series, children }) {
 }
 
 /**
- * Metrics tab: the process's CPU and memory, then one small chart per
- * application metric it reports through tx2 or @pm2/io.
+ * The last deploys of a process on a horizontal line, oldest left, the live
+ * one right: version and commit, when, and whether the branch watcher or a
+ * person started it.
+ *
+ * @param {{
+ *   deploys: { deployed_at: number, commit_sha: string|null, version: string|null, triggered_by: string|null }[],
+ *   now: number,
+ * }} props - `deploys` newest first, as the deployment record carries them.
+ */
+function DeployTimeline({ deploys, now }) {
+  const shown = deploys.slice(0, TIMELINE_DEPLOYS).reverse();
+  return (
+    <div className="chart-card deploy-timeline-card">
+      <div className="chart-card-head">
+        <span className="chart-card-label">Deploys</span>
+        {shown.length > 0 && (
+          <span className="chart-card-peak">
+            {shown.length === 1 ? 'Live version' : `Last ${shown.length} versions, the live one on the right`}
+          </span>
+        )}
+      </div>
+      {shown.length === 0 ? (
+        <p className="hint deploy-timeline-empty">No deploy recorded yet. The next one shows up here.</p>
+      ) : (
+        <ol className="deploy-timeline" style={{ gridTemplateColumns: `repeat(${shown.length}, minmax(0, 1fr))` }}>
+          {shown.map((deploy, i) => {
+            const isLive = i === shown.length - 1;
+            const trigger = deployTrigger(deploy.triggered_by);
+            const version = versionLabel(deploy) ?? 'Unknown version';
+            return (
+              <li
+                key={`${deploy.deployed_at}-${deploy.commit_sha}`}
+                className="deploy-timeline-item"
+                data-live={isLive}
+              >
+                <span className="deploy-timeline-dot" aria-hidden="true" />
+                <span className="deploy-timeline-version">
+                  <span className="num">{version}</span>
+                  {deploy.version && deploy.commit_sha && (
+                    <span className="deploy-timeline-sha num">{deploy.commit_sha.slice(0, 7)}</span>
+                  )}
+                  {isLive && <span className="deploy-timeline-live">Live</span>}
+                </span>
+                <time className="deploy-timeline-time" dateTime={new Date(deploy.deployed_at).toISOString()}>
+                  {formatDateTime(deploy.deployed_at)}
+                </time>
+                <span className="deploy-timeline-meta">
+                  <span
+                    className={`tag${deploy.triggered_by === 'watcher' ? ' tag--accent' : ''}`}
+                    title={trigger.title}
+                  >
+                    {trigger.label}
+                  </span>
+                  {formatAgo(deploy.deployed_at, now)}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Metrics tab: the process's CPU and memory, its last deploys when Hawkeye
+ * deployed it, then one small chart per application metric it reports
+ * through tx2 or @pm2/io.
+ *
+ * Deploys are marked on the CPU chart as vertical lines with their version.
  *
  * Host CPU is drawn into the CPU chart for comparison; host RAM and disk live
  * on the Overview, since they do not belong to any one process.
@@ -136,10 +215,13 @@ function ProcessChartCard({ id, label, value, peak, series, children }) {
  *   isMonitored: boolean,
  *   metricsRetentionMs?: number,
  *   memoryLimit?: string | number | null,
+ *   deploys?: { deployed_at: number, commit_sha: string|null, version: string|null, triggered_by: string|null }[] | null,
  *   onEnableMonitoring: () => void,
  *   onShowHost: () => void,
  * }} props - `memoryLimit` is the deployment's `max_memory_restart`, drawn
- *   as a threshold on the memory chart.
+ *   as a threshold on the memory chart. `deploys` is the deploy history of
+ *   the process's deployment, newest first, or null when Hawkeye did not
+ *   deploy it (then there is no deploy tile).
  */
 export default function MetricsPanel({
   processName,
@@ -150,6 +232,7 @@ export default function MetricsPanel({
   isMonitored,
   metricsRetentionMs = 24 * 60 * 60 * 1000,
   memoryLimit = null,
+  deploys = null,
   onEnableMonitoring,
   onShowHost,
 }) {
@@ -177,6 +260,7 @@ export default function MetricsPanel({
     { name: 'Host CPU', color: 'var(--muted)', samples: hostCpuSamples, dashed: true },
   ];
   const memorySeries = [{ name: processName, color: 'var(--success)', samples: memorySamples }];
+  const deployMarkers = (deploys ?? []).map((d) => ({ t: d.deployed_at, label: versionLabel(d) ?? 'Deploy' }));
 
   // Memory is labelled in one binary unit picked from the larger of the data
   // and the restart limit, so the ticks read 0 / 200 / 400 MB, not raw bytes.
@@ -236,6 +320,7 @@ export default function MetricsPanel({
               axisWidth={44}
               formatValue={pct}
               formatTick={(v) => `${v}%`}
+              markers={deployMarkers}
               label={`CPU of ${processName} and of the host over the last ${windowLabel}`}
             />
           </ProcessChartCard>
@@ -262,6 +347,7 @@ export default function MetricsPanel({
               }`}
             />
           </ProcessChartCard>
+          {deploys && <DeployTimeline deploys={deploys} now={now} />}
         </div>
       </section>
 

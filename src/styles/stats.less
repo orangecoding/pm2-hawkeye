@@ -98,6 +98,118 @@
   padding: var(--s-3) var(--s-4);
 }
 
+/* ── Deploy timeline ────────────────────────────────────────────────────────
+   The last deploys of a process on one horizontal line, oldest left, the
+   live one right. Spans the whole row of the metrics grid.
+   ───────────────────────────────────────────────────────────────────────── */
+
+.deploy-timeline-card {
+  grid-column: 1 / -1;
+}
+
+.deploy-timeline-empty {
+  margin: var(--s-3) 0 0;
+}
+
+.deploy-timeline {
+  display: grid;
+  margin: var(--s-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.deploy-timeline-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  min-width: 0;
+  padding-right: var(--s-3);
+
+  // The line runs from this dot to the next one; after the live version it
+  // fades out towards now.
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0.3125rem;
+    left: 0.75rem;
+    right: 0;
+    border-top: 0.0625rem solid var(--border-strong);
+  }
+
+  &[data-live='true']::before {
+    border-top-style: dashed;
+    border-top-color: var(--border);
+  }
+}
+
+.deploy-timeline-dot {
+  position: relative;
+  width: 0.6875rem;
+  height: 0.6875rem;
+  margin-bottom: var(--s-2);
+  border: 0.125rem solid var(--muted);
+  border-radius: 50%;
+  background: var(--bg-2);
+
+  [data-live='true'] > & {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+}
+
+.deploy-timeline-version {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  white-space: nowrap;
+
+  .num {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  [data-live='true'] > & {
+    color: var(--text);
+  }
+}
+
+.deploy-timeline-sha {
+  font-size: 0.6875rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.deploy-timeline-live {
+  font-family: var(--font-ui);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.deploy-timeline-time {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.deploy-timeline-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
 /* ── Metrics panel ──────────────────────────────────────────────────────── */
 
 .metrics-panel {

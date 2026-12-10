@@ -4,11 +4,12 @@
  */
 
 import { expect } from 'chai';
-import { byteAxisUnit, findPeak, hourTicks, niceCeil, sampleAt } from '../src/services/chart.js';
+import { byteAxisUnit, findPeak, hourTicks, niceCeil, placeMarkers, sampleAt } from '../src/services/chart.js';
 import { formatBytesOf, formatShortDuration, parseMemorySize } from '../src/services/format.js';
 import {
   RUN_LIMITS,
   deployTabDot,
+  deployTrigger,
   deploymentIdFromKey,
   deploymentKey,
   deriveAppName,
@@ -19,12 +20,89 @@ import {
   pm2Summary,
   recordDeployEvent,
   startRun,
+  versionLabel,
 } from '../src/services/deployment.js';
 import { buildAttentionItems } from '../src/services/attention.js';
 
 const HOUR = 3_600_000;
 
 describe('frontend view helpers', () => {
+  describe('deploy markers', () => {
+    const t0 = 0;
+    const t1 = 1000;
+
+    it('drops markers outside the chart and returns the rest oldest first', () => {
+      const placed = placeMarkers(
+        [
+          { t: 900, label: 'v3' },
+          { t: -5, label: 'v0' },
+          { t: 100, label: 'v1' },
+          { t: 1001, label: 'v4' },
+        ],
+        t0,
+        t1,
+        1000,
+      );
+      expect(placed.map((m) => m.label)).to.deep.equal(['v1', 'v3']);
+      expect(placed[0]).to.include({ pct: 10, align: 'start', showLabel: true });
+      expect(placed[1]).to.include({ pct: 90, align: 'end', showLabel: true });
+    });
+
+    it('keeps the newer label when two would overlap', () => {
+      const placed = placeMarkers(
+        [
+          { t: 100, label: 'older' },
+          { t: 130, label: 'newer' },
+          { t: 500, label: 'apart' },
+        ],
+        t0,
+        t1,
+        1000,
+      );
+      expect(placed.map((m) => [m.label, m.showLabel])).to.deep.equal([
+        ['older', false],
+        ['newer', true],
+        ['apart', true],
+      ]);
+    });
+
+    it('accounts for a label that sits left of its line near the right edge', () => {
+      // The newest label runs left from 850 px to 786 px, so the label of a
+      // marker at 760 px (running right to 824 px) would run into it, although
+      // the two lines are 90 px apart.
+      const placed = placeMarkers(
+        [
+          { t: 760, label: 'before' },
+          { t: 850, label: 'latest' },
+        ],
+        t0,
+        t1,
+        1000,
+      );
+      expect(placed.map((m) => [m.label, m.showLabel])).to.deep.equal([
+        ['before', false],
+        ['latest', true],
+      ]);
+    });
+  });
+
+  describe('deployed versions', () => {
+    it('names a deploy by its package.json version, else its short commit', () => {
+      expect(versionLabel({ version: '1.4.2', commit_sha: 'abcdef1234' })).to.equal('v1.4.2');
+      expect(versionLabel({ version: 'v2.0.0', commit_sha: null })).to.equal('v2.0.0');
+      expect(versionLabel({ version: null, commit_sha: '0123456789abcdef' })).to.equal('0123456');
+      expect(versionLabel({ version: null, commit_sha: null })).to.equal(null);
+      expect(versionLabel(undefined)).to.equal(null);
+    });
+
+    it('labels who started a deploy', () => {
+      expect(deployTrigger('watcher').label).to.equal('Auto');
+      expect(deployTrigger('manual').label).to.equal('Manual');
+      expect(deployTrigger('mcp').label).to.equal('MCP');
+      expect(deployTrigger(null).label).to.equal('Earlier');
+    });
+  });
+
   describe('chart scales', () => {
     it('rounds an axis maximum up to a value whose half is nice too', () => {
       expect(niceCeil(41)).to.equal(50);
