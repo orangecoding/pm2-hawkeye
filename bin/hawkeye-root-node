@@ -1,0 +1,76 @@
+#!/bin/bash
+#
+# Copyright (c) 2026 by Christian Kellner.
+# Licensed under Apache-2.0 with Commons Clause and Attribution/Naming Clause
+#
+# hawkeye-root-node: the interpreter PM2 runs for a deployment with "Run
+# process as root". PM2 calls it the way it would call node:
+#
+#   hawkeye-root-node <node> [node args...] <PM2 fork container> [app args...]
+#
+# The name has to end in "node": PM2 only adds its fork container (IPC,
+# metrics, actions) for interpreters it recognises as node.
+#
+# PM2 runs as a normal user and cannot signal a root process. sudo makes
+# itself full root before it runs the command, and PM2 counts EPERM as
+# "the process is dead". So this script, which belongs to the normal user, is
+# the process PM2 tracks, and it lives exactly as long as the root process:
+#
+#  - It starts the command through `sudo -n -E -C 5`: never a password
+#    prompt, PM2's environment kept, fd 3 (PM2's IPC channel) and fd 4 open.
+#  - fd 4 of the root process is the read end of a private FIFO whose only
+#    writer is this script. lib/service/rootGuard.cjs, preloaded into the
+#    root process, stops it when the FIFO closes. That happens on a stop
+#    signal (the signal name is written first) and also when this script is
+#    killed outright, so a root process is never left behind.
+#  - After a stop signal it keeps waiting, so PM2 sees the process end only
+#    once the root process is gone.
+
+set -u
+
+# Signals that arrive while the FIFO is set up are handled right after it.
+pending=''
+trap 'pending=SIGINT' INT
+trap 'pending=SIGTERM' TERM
+trap 'pending=SIGHUP' HUP
+
+dir=$(mktemp -d "${TMPDIR:-/tmp}/hawkeye-root.XXXXXX") || exit 70
+fifo="$dir/stop"
+if ! mkfifo -m 600 "$fifo"; then
+  rm -rf "$dir"
+  exit 70
+fi
+
+# Open the writer read-write first: that never blocks, so the reader below
+# never waits for a writer that might not come.
+exec 5<>"$fifo"
+# 0<&0 keeps PM2's stdin (a background job would get /dev/null), 5>&- keeps
+# the writer out of sudo, or the FIFO could never reach its end.
+/usr/bin/sudo -n -E -C 5 -- "$@" 0<&0 4<"$fifo" 5>&- &
+child=$!
+rm -rf "$dir"
+
+stopped=''
+# Tell the root process to stop: the guard reads the signal name, then the
+# end of the FIFO.
+stop() {
+  [ -n "$stopped" ] && return
+  stopped=1
+  printf '%s' "$1" 2>/dev/null >&5
+  exec 5>&-
+}
+trap 'stop SIGINT' INT
+trap 'stop SIGTERM' TERM
+trap 'stop SIGHUP' HUP
+[ -n "$pending" ] && stop "$pending"
+
+while :; do
+  wait "$child"
+  status=$?
+  # A trapped signal ends wait early with a status above 128. Keep waiting
+  # while the root process is still there; ps sees it, kill -0 would not.
+  if [ "$status" -gt 128 ] && ps -p "$child" >/dev/null 2>&1; then
+    continue
+  fi
+  exit "$status"
+done

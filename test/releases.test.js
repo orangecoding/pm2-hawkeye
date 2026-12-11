@@ -25,7 +25,7 @@ import {
   sharedDir,
 } from '../lib/service/releases.js';
 import { checkHealth, healthBaseline, normalizeHealthUrl } from '../lib/service/healthCheck.js';
-import { getDeployRun, resolveConfirmation, runDeploy, runRollback } from '../lib/service/deployRunner.js';
+import { getDeployRun, resolveConfirmation, runDeploy, runRestart, runRollback } from '../lib/service/deployRunner.js';
 import {
   createDeployment,
   deleteDeployment,
@@ -51,7 +51,10 @@ function fakePm2() {
   let pid = 100;
   return {
     processes,
-    startProcess: async (options) => {
+    /** The options of every start, oldest first. */
+    starts: [],
+    startProcess: async function (options) {
+      this.starts.push(structuredClone(options));
       const script = path.resolve(options.cwd, options.script);
       if (fs.readFileSync(script, 'utf8').includes('CRASH')) crashing.add(options.name);
       else crashing.delete(options.name);
@@ -69,6 +72,7 @@ function fakePm2() {
           restart_time: before ? before.pm2_env.restart_time : 0,
           args: [],
           node_args: [],
+          env: { ...options.env },
         },
       });
     },
@@ -218,7 +222,7 @@ describe('deploying into releases', function () {
 
   function ops() {
     return {
-      startProcess: pm2.startProcess,
+      startProcess: pm2.startProcess.bind(pm2),
       loadProcessList: pm2.loadProcessList,
       // Every look at the clock moves it a second on, so release names differ
       // and the health window ends after a few polls without real waiting.
@@ -407,5 +411,39 @@ describe('deploying into releases', function () {
     await deploy({ isRedeploy: false });
     const result = await runRollback(getDeploymentById(deploymentId), { ops: ops() });
     assert.deepEqual(result, { ok: false, error: 'There is no earlier release to roll back to.' });
+  });
+
+  it('restarts with the env file as it is now, without a new release', async () => {
+    const envFile = path.join(dir, 'secrets', '.env');
+    fs.mkdirSync(path.dirname(envFile));
+    fs.writeFileSync(envFile, 'TOKEN=old\n');
+    pushIndex('// one');
+    create({ pm2Options: { env_file: envFile } });
+    assert.deepEqual(await deploy({ isRedeploy: false }), { ok: true });
+    const release = live();
+    assert.equal(pm2.starts.at(-1).env.TOKEN, 'old');
+
+    fs.writeFileSync(envFile, 'TOKEN=new\n');
+    const result = await runRestart(getDeploymentById(deploymentId), { ops: ops() });
+
+    assert.deepEqual(result, { ok: true });
+    assert.equal(pm2.starts.at(-1).env.TOKEN, 'new');
+    assert.equal(live(), release);
+    assert.equal(getDeployRun(deploymentId).kind, 'restart');
+    assert.equal(getDeployRun(deploymentId).status, 'success');
+    assert.ok(!getDeploymentById(deploymentId).deploying);
+  });
+
+  it('reports a restart whose app does not stay up', async () => {
+    pushIndex('// CRASH');
+    create();
+    await deploy({ isRedeploy: false });
+
+    const result = await runRestart(getDeploymentById(deploymentId), { ops: ops() });
+
+    assert.equal(result.ok, false);
+    assert.match(result.error, /^Health check failed/);
+    assert.equal(getDeployRun(deploymentId).status, 'error');
+    assert.ok(!getDeploymentById(deploymentId).deploying);
   });
 });

@@ -12,6 +12,9 @@
  */
 
 import { expect } from 'chai';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import request from 'supertest';
 import { getDb } from '../lib/storage/db.js';
 import { createDeployment, setDeploying } from '../lib/storage/deploymentStorage.js';
@@ -244,6 +247,155 @@ describe('Deployment API', () => {
       .set('Cookie', cookie)
       .set('X-CSRF-Token', csrfToken);
     expect(res.status).to.equal(409);
+  });
+
+  // ── Env file ───────────────────────────────────────────────────────────────
+
+  describe('env file', () => {
+    let dir;
+    let envPath;
+
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-api-env-'));
+      envPath = path.join(dir, 'secrets', 'env-app', '.env');
+    });
+
+    afterEach(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    /** A deployment that was never deployed, using `envFile` as its env file. */
+    function createEnvApp(envFile) {
+      return createDeployment({
+        pm2Name: 'env-app',
+        repoUrl: 'https://github.com/owner/repo',
+        branch: 'master',
+        deployPath: path.join(dir, 'apps', 'env-app'),
+        startScript: 'index.js',
+        installCmd: 'skip',
+        pm2Options: { env_file: envFile },
+      }).id;
+    }
+
+    async function put(id, body) {
+      const { cookie, csrfToken } = await getAuthSession();
+      return request(app)
+        .put(`/api/deployments/${id}`)
+        .set('Cookie', cookie)
+        .set('X-CSRF-Token', csrfToken)
+        .set('Content-Type', 'application/json')
+        .send({ ...validBody, installCmd: 'skip', ...body });
+    }
+
+    it('PUT writes the env file and creates its folder', async () => {
+      const id = createEnvApp(envPath);
+      const res = await put(id, { pm2Options: { env_file: envPath }, envFileContent: 'TOKEN=abc\r\nPORT=3000' });
+      expect(res.status).to.equal(200);
+      expect(fs.readFileSync(envPath, 'utf8')).to.equal('TOKEN=abc\nPORT=3000\n');
+      expect(fs.statSync(envPath).mode & 0o777).to.equal(0o600);
+    });
+
+    it('PUT without envFileContent leaves the file alone', async () => {
+      fs.mkdirSync(path.dirname(envPath), { recursive: true });
+      fs.writeFileSync(envPath, 'TOKEN=old\n');
+      const before = fs.statSync(envPath).mtimeMs;
+      const id = createEnvApp(envPath);
+      const res = await put(id, { pm2Options: { env_file: envPath } });
+      expect(res.status).to.equal(200);
+      expect(fs.readFileSync(envPath, 'utf8')).to.equal('TOKEN=old\n');
+      expect(fs.statSync(envPath).mtimeMs).to.equal(before);
+    });
+
+    it('PUT refuses content for an env file from the repository', async () => {
+      const id = createEnvApp('.env');
+      const res = await put(id, { pm2Options: { env_file: '.env' }, envFileContent: 'TOKEN=abc' });
+      expect(res.status).to.equal(400);
+      expect(res.body.error).to.match(/absolute/);
+    });
+
+    it('POST /api/deployments refuses content for an env file inside the app folder', async () => {
+      const { cookie, csrfToken } = await getAuthSession();
+      const res = await request(app)
+        .post('/api/deployments')
+        .set('Cookie', cookie)
+        .set('X-CSRF-Token', csrfToken)
+        .set('Content-Type', 'application/json')
+        .send({
+          ...validBody,
+          pm2Options: { env_file: path.join(process.env.DEPLOY_BASE_DIR, validBody.appName, '.env') },
+          envFileContent: 'TOKEN=abc',
+        });
+      expect(res.status).to.equal(400);
+      expect(res.body.error).to.match(/inside the app folder/);
+    });
+
+    it('GET /api/deployments/env-file reads the file, or says it would be created', async () => {
+      const { cookie } = await getAuthSession();
+      const id = createEnvApp(envPath);
+      const missing = await request(app)
+        .get('/api/deployments/env-file')
+        .query({ path: envPath, deploymentId: id })
+        .set('Cookie', cookie);
+      expect(missing.status).to.equal(200);
+      expect(missing.headers['cache-control']).to.equal('no-store');
+      expect(missing.body).to.deep.equal({ path: envPath, editable: true, exists: false, content: '' });
+
+      fs.mkdirSync(path.dirname(envPath), { recursive: true });
+      fs.writeFileSync(envPath, 'TOKEN=abc\n');
+      const present = await request(app)
+        .get('/api/deployments/env-file')
+        .query({ path: envPath, deploymentId: id })
+        .set('Cookie', cookie);
+      expect(present.body.content).to.equal('TOKEN=abc\n');
+
+      const relative = await request(app)
+        .get('/api/deployments/env-file')
+        .query({ path: '.env' })
+        .set('Cookie', cookie);
+      expect(relative.status).to.equal(200);
+      expect(relative.body.editable).to.equal(false);
+      expect(relative.body.reason).to.match(/absolute/);
+      expect(relative.body).to.not.have.property('content');
+    });
+
+    it('GET /api/deployments/env-file returns 401 without auth', async () => {
+      // Its own client address: the unauthenticated request limit is shared
+      // by every suite that runs from the default one.
+      const res = await request(app)
+        .get('/api/deployments/env-file')
+        .set('X-Forwarded-For', '203.0.113.71')
+        .query({ path: envPath });
+      expect(res.status).to.equal(401);
+    });
+  });
+
+  // ── Restart ────────────────────────────────────────────────────────────────
+
+  it('POST /api/deployments/:id/restart returns 404 for unknown ID', async () => {
+    const { cookie, csrfToken } = await getAuthSession();
+    const res = await request(app)
+      .post('/api/deployments/00000000-0000-0000-0000-000000000000/restart')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', csrfToken);
+    expect(res.status).to.equal(404);
+  });
+
+  it('POST /api/deployments/:id/restart returns 409 for a deployment that never deployed', async () => {
+    const { cookie, csrfToken } = await getAuthSession();
+    const { id } = createDeployment({
+      pm2Name: 'restart-new-app',
+      repoUrl: 'https://github.com/owner/repo',
+      branch: 'master',
+      deployPath: '/tmp/apps/restart-new-app',
+      startScript: 'index.js',
+      installCmd: 'skip',
+    });
+    const res = await request(app)
+      .post(`/api/deployments/${id}/restart`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', csrfToken);
+    expect(res.status).to.equal(409);
+    expect(res.body.error).to.match(/Deploy it once first/);
   });
 
   // ── Delete ─────────────────────────────────────────────────────────────────

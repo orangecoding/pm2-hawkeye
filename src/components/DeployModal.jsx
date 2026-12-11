@@ -3,8 +3,8 @@
  * Licensed under Apache-2.0 with Commons Clause and Attribution/Naming Clause
  */
 
-import React, { cloneElement, isValidElement, useCallback, useId, useMemo, useRef, useState } from 'react';
-import { fetchWithCsrf } from '../services/api.js';
+import React, { cloneElement, isValidElement, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { fetchJson, fetchWithCsrf } from '../services/api.js';
 import { deriveAppName, normalizePm2Number, planDeploy, pm2Summary } from '../services/deployment.js';
 import { useDialogFocus } from '../services/dialog.js';
 import KeyValueList from './KeyValueList.jsx';
@@ -157,6 +157,41 @@ function Toggle({ label, hint, checked, onChange }) {
 
 // Deploy form ─────────────────────────────────────────────────────────────────
 
+/** How long the env file path has to stay unchanged before it is read. */
+const ENV_FILE_READ_DELAY_MS = 300;
+
+/**
+ * The env file at `path` as the server sees it, for the editor under the
+ * path field. Only absolute paths are read: a relative one is a file from the
+ * repository. Returns null while there is nothing to show.
+ *
+ * @param {string} path - The env file path as typed.
+ * @param {{ deploymentId?: string, appName: string }} owner - Which app the
+ *   file belongs to; the server refuses files inside its folder.
+ * @returns {{ path: string, editable: boolean, reason?: string, exists?: boolean, content?: string } | null}
+ */
+function useEnvFile(path, { deploymentId, appName }) {
+  const [file, setFile] = useState(null);
+  useEffect(() => {
+    if (!path.startsWith('/')) {
+      setFile(null);
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      const query = new URLSearchParams(deploymentId ? { path, deploymentId } : { path, appName });
+      fetchJson(`/api/deployments/env-file?${query}`)
+        .then((result) => !cancelled && setFile(result))
+        .catch((err) => !cancelled && setFile({ path, editable: false, reason: err.message }));
+    }, ENV_FILE_READ_DELAY_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [path, deploymentId, appName]);
+  return file?.path === path ? file : null;
+}
+
 /**
  * Convert a stored env_vars object to an array of {key, value} rows for the form.
  *
@@ -238,6 +273,7 @@ export default function DeployModal({
   editingDeployment,
   onEditSaved,
   onSaveAndRedeploy,
+  onSaveAndRestart,
   deployBaseDir,
 }) {
   const isEdit = Boolean(editingDeployment);
@@ -285,6 +321,11 @@ export default function DeployModal({
 
   const name = appNameTouched ? appName : deriveAppName(repoUrl);
   const shownName = name.trim() || 'my-app';
+  const envFilePath = (pm2Opts.env_file ?? '').trim();
+  const envFile = useEnvFile(envFilePath, { deploymentId: editingDeployment?.id, appName: name.trim() });
+  /** What was typed into the env file editor; null while it shows the file unchanged. */
+  const [envDraft, setEnvDraft] = useState(null);
+  const envFileChanged = Boolean(envFile?.editable) && envDraft !== null && envDraft !== envFile.content;
   const envCount = envVars.filter((v) => v.key.trim()).length;
   const fullInstallCmd = installArgs.trim() ? `${installCmd} ${installArgs.trim()}` : installCmd;
   const sharedPathList = useMemo(
@@ -332,6 +373,8 @@ export default function DeployModal({
       discardLocalChanges,
       sharedPaths: sharedPathList,
       healthUrl: healthUrl.trim(),
+      // Only an edited env file is written; untouched, it stays as it is.
+      ...(envFileChanged ? { envFileContent: envDraft } : {}),
     };
   }, [
     envVars,
@@ -348,6 +391,8 @@ export default function DeployModal({
     discardLocalChanges,
     sharedPathList,
     healthUrl,
+    envFileChanged,
+    envDraft,
   ]);
 
   const onSubmit = useCallback(
@@ -383,26 +428,31 @@ export default function DeployModal({
   );
 
   /**
-   * Save current config (PUT) then hand off to the parent to trigger a
-   * redeploy. Only available in edit mode.
+   * Save current config (PUT) then hand off to the parent, which redeploys or
+   * restarts. Only available in edit mode.
+   *
+   * @param {((deploymentId: string) => Promise<void>) | undefined} next
    */
-  const onRedeployClick = useCallback(async () => {
-    if (!modalRef.current?.querySelector('form')?.reportValidity()) return;
-    setError('');
-    setSubmitting(true);
-    try {
-      await fetchWithCsrf(`/api/deployments/${editingDeployment.id}`, {
-        onCsrfRefresh,
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildPayload()),
-      });
-      if (onSaveAndRedeploy) await onSaveAndRedeploy(editingDeployment.id);
-    } catch (err) {
-      setError(err.message);
-      setSubmitting(false);
-    }
-  }, [editingDeployment, onCsrfRefresh, buildPayload, onSaveAndRedeploy]);
+  const saveThen = useCallback(
+    async (next) => {
+      if (!modalRef.current?.querySelector('form')?.reportValidity()) return;
+      setError('');
+      setSubmitting(true);
+      try {
+        await fetchWithCsrf(`/api/deployments/${editingDeployment.id}`, {
+          onCsrfRefresh,
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(buildPayload()),
+        });
+        if (next) await next(editingDeployment.id);
+      } catch (err) {
+        setError(err.message);
+        setSubmitting(false);
+      }
+    },
+    [editingDeployment, onCsrfRefresh, buildPayload],
+  );
 
   const draft = {
     repo_url: repoUrl.trim(),
@@ -435,7 +485,7 @@ export default function DeployModal({
             </h2>
             <p className="hint">
               {isEdit
-                ? 'Changes apply on the next deploy.'
+                ? 'Changes apply on the next deploy or restart.'
                 : 'Hawkeye clones a Git repository onto this server and runs it under PM2.'}
             </p>
           </div>
@@ -551,12 +601,14 @@ export default function DeployModal({
               <div className="deploy-options">
                 <Option
                   title="Environment"
-                  summary={envCount ? `${envCount} variable(s)` : 'None set'}
+                  summary={
+                    [envFilePath, envCount ? `${envCount} variable(s)` : ''].filter(Boolean).join(', ') || 'None set'
+                  }
                   defaultOpen={envCount > 0 || Boolean(pm2Opts.env_file)}
                 >
                   <Field
                     label="Env file"
-                    hint="Relative to the repository root, or an absolute path on this server. Read on every deploy."
+                    hint="Relative to the repository root, or an absolute path on this server, which you can edit below. Read on every deploy and restart."
                   >
                     <input
                       className="input"
@@ -566,6 +618,27 @@ export default function DeployModal({
                       onChange={(e) => setOpt('env_file', e.target.value)}
                     />
                   </Field>
+                  {envFile && !envFile.editable && <p className="hint">{envFile.reason}</p>}
+                  {envFile?.editable && (
+                    <Field
+                      label="Env file content"
+                      hint={
+                        envFile.exists
+                          ? `Saving writes it to ${envFile.path}, readable by its owner only. ${shownName} reads it on the next restart or deploy.`
+                          : `${envFile.path} does not exist yet. Saving creates it, and its folder if needed, readable by its owner only.`
+                      }
+                    >
+                      <textarea
+                        className="textarea"
+                        rows={6}
+                        spellCheck={false}
+                        autoComplete="off"
+                        placeholder={'PORT=3000\nDATABASE_URL=...'}
+                        value={envDraft ?? envFile.content}
+                        onChange={(e) => setEnvDraft(e.target.value)}
+                      />
+                    </Field>
+                  )}
                   <KeyValueList
                     label="Variables"
                     hint="Variables set here override the same names from the env file."
@@ -902,7 +975,7 @@ export default function DeployModal({
             <StepList steps={previewSteps(draft, { firstDeploy, name: shownName })} compact />
             <p className="deploy-preview-after">
               {isEdit
-                ? `${firstDeploy ? 'Save only stores the configuration.' : `Save keeps ${shownName} running as it is.`} Save and redeploy runs these steps now.`
+                ? `${firstDeploy ? 'Save only stores the configuration.' : `Save keeps ${shownName} running as it is. Save and restart restarts it with the new settings, without these steps.`} Save and redeploy runs these steps now.`
                 : `After that, ${shownName} appears in the sidebar and its Deploy tab shows the progress.`}
             </p>
           </aside>
@@ -929,8 +1002,18 @@ export default function DeployModal({
               {submitting ? 'Saving' : 'Save'}
             </button>
           )}
+          {isEdit && !firstDeploy && (
+            <button type="button" className="btn" disabled={submitting} onClick={() => saveThen(onSaveAndRestart)}>
+              {submitting ? 'Saving' : 'Save and restart'}
+            </button>
+          )}
           {isEdit ? (
-            <button type="button" className="btn btn--primary" disabled={submitting} onClick={onRedeployClick}>
+            <button
+              type="button"
+              className="btn btn--primary"
+              disabled={submitting}
+              onClick={() => saveThen(onSaveAndRedeploy)}
+            >
               <ArrowClockwise size={13} />
               {submitting ? 'Saving' : 'Save and redeploy'}
             </button>

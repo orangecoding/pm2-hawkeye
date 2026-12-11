@@ -26,6 +26,7 @@ import {
   offlineStatus,
   outputTone,
   planDeploy,
+  planRestart,
   planRollback,
   pm2Summary,
   versionLabel,
@@ -206,6 +207,9 @@ const STEP_ICONS = {
   fail: <WarningCircle size={16} weight="fill" aria-label="Failed" />,
 };
 
+/** The last line of a finished run's output, by run kind. */
+const DONE_LINE = { deploy: 'Deployed.', rollback: 'Rolled back.', restart: 'Restarted.' };
+
 /**
  * The run of a deployment: what it is doing (or did), the steps with their
  * state, the confirm callout when it waits, and its output.
@@ -229,14 +233,17 @@ function DeployRun({ deployment, run, hasProcess, onRedeploy, onEdit, onConfirm,
   const outputRef = useRef(null);
   const name = deployment.pm2_name;
   const rollback = run?.kind === 'rollback';
-  const firstDeploy = !rollback && isFirstDeploy(deployment, run);
+  const restart = run?.kind === 'restart';
+  const deploy = !rollback && !restart;
+  const firstDeploy = deploy && isFirstDeploy(deployment, run);
   // No old version runs while PM2 has no process: a first deploy, or a
   // deployment whose process was deleted. A run started here remembers it,
   // since the process shows up in PM2 before the run panel goes away.
-  const startsProcess = !rollback && (firstDeploy || (run?.startsProcess ?? !hasProcess));
-  const steps = rollback
-    ? planRollback(deployment, run?.release)
-    : planDeploy(deployment, { firstDeploy, startsProcess }).filter((s) => !s.skipped);
+  const startsProcess = deploy && (firstDeploy || (run?.startsProcess ?? !hasProcess));
+  let steps;
+  if (rollback) steps = planRollback(deployment, run?.release);
+  else if (restart) steps = planRestart(deployment);
+  else steps = planDeploy(deployment, { firstDeploy, startsProcess }).filter((s) => !s.skipped);
   const lines = run?.lines ?? [];
   const { states, outcome, failedIndex, error, exitCode } = deriveRunState(steps, lines);
   // A failure after the switch puts the release that ran before back.
@@ -264,6 +271,9 @@ function DeployRun({ deployment, run, hasProcess, onRedeploy, onEdit, onConfirm,
     if (rollback) {
       title = 'Rollback failed';
       sub = restored ? `${name} runs the release it ran before.` : 'Check the output below.';
+    } else if (restart) {
+      title = failedStep?.stage === 'health' ? 'Health check failed' : 'Restart failed';
+      sub = `${name} runs with the saved settings. Fix the env file or the variables and restart again.`;
     } else if (failedStep?.stage === 'health' || failedStep?.stage === 'start') {
       title = failedStep.stage === 'health' ? 'Health check failed' : `${failedStep.title} failed`;
       sub = restored ? `${name} was rolled back and runs the previous release again.` : 'Check the output below.';
@@ -278,15 +288,18 @@ function DeployRun({ deployment, run, hasProcess, onRedeploy, onEdit, onConfirm,
     if (rollback) {
       title = 'Rolled back';
       sub = `${name} restarted at ${finishedAt} with an earlier release.`;
+    } else if (restart) {
+      title = 'Restarted';
+      sub = `${name} restarted at ${finishedAt} with the saved settings.`;
     } else {
       title = firstDeploy ? 'Deployed' : 'Redeployed';
       sub = startsProcess
         ? `${name} started at ${finishedAt}.`
         : `${name} restarted at ${finishedAt} with the latest ${deployment.branch}.`;
     }
-  } else if (rollback) {
+  } else if (rollback || restart) {
     icon = <CircleNotch size={18} className="spin" />;
-    title = `Rolling back ${name}`;
+    title = rollback ? `Rolling back ${name}` : `Restarting ${name}`;
     sub = activeIndex >= 0 ? `Step ${activeIndex + 1} of ${steps.length}: ${steps[activeIndex].title}.` : 'Starting.';
   } else {
     icon = <CircleNotch size={18} className="spin" />;
@@ -331,7 +344,8 @@ function DeployRun({ deployment, run, hasProcess, onRedeploy, onEdit, onConfirm,
             <p className="card-hint card-hint--tight">{sub}</p>
           </div>
           <div className="deploy-run-actions">
-            {outcome === 'failed' && !rollback && (
+            {outcome === 'failed' && restart && <EditButton onClick={() => onEdit(deployment)} />}
+            {outcome === 'failed' && deploy && (
               <>
                 <EditButton onClick={() => onEdit(deployment)} />
                 <button type="button" className="btn btn--primary" onClick={() => onRedeploy(deployment)}>
@@ -386,7 +400,7 @@ function DeployRun({ deployment, run, hasProcess, onRedeploy, onEdit, onConfirm,
               <div className="output-box-body" ref={outputRef}>
                 {shownLines.map((entry, i) => (
                   <div key={i} className="output-line" data-tone={outputTone(entry)}>
-                    {entry.stage === 'done' ? (rollback ? 'Rolled back.' : 'Deployed.') : entry.line}
+                    {entry.stage === 'done' ? (DONE_LINE[run?.kind] ?? DONE_LINE.deploy) : entry.line}
                   </div>
                 ))}
                 {outcome === 'running' && (
@@ -737,7 +751,7 @@ export default function DeployPanel({
             {envFile || envKeys.length > 0 ? (
               <>
                 <p className="card-side-text card-side-text--muted">
-                  Applied on every deploy. Values are not shown here.
+                  Applied on every deploy and restart. Values are not shown here.
                 </p>
                 <dl className="card-dl card-dl--side">
                   <Row label="Env file">{envFile || 'None'}</Row>

@@ -784,6 +784,35 @@ export default function App() {
   );
 
   /**
+   * Called by DeployModal after "Save and restart" has saved the
+   * configuration (PUT, which also writes the env file): closes the modal,
+   * opens the Deploy tab and restarts the app with the saved settings,
+   * without clone and build.
+   *
+   * @param {string} deploymentId - UUID of the deployment record.
+   */
+  const onSaveAndRestart = useCallback(
+    async (deploymentId) => {
+      setDeployOpen(false);
+      setEditingDeployment(null);
+      openDeployment(deploymentId);
+      loadDeployments();
+      setDeployRuns((runs) =>
+        startRun(runs, deploymentId, { kind: 'restart', firstDeploy: false, startsProcess: false }),
+      );
+      try {
+        await fetchWithCsrf(`/api/deployments/${deploymentId}/restart`, {
+          onCsrfRefresh: refreshCsrf,
+          method: 'POST',
+        });
+      } catch (err) {
+        failRun(deploymentId, err.message);
+      }
+    },
+    [openDeployment, loadDeployments, refreshCsrf, failRun],
+  );
+
+  /**
    * Answer a deployment that waits for confirmation: discard the local
    * changes and continue, or cancel it.
    *
@@ -1375,6 +1404,7 @@ export default function App() {
             editingDeployment={editingDeployment}
             onEditSaved={onEditSaved}
             onSaveAndRedeploy={onSaveAndRedeploy}
+            onSaveAndRestart={onSaveAndRestart}
           />
         )}
       </div>

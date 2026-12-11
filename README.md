@@ -538,7 +538,7 @@ The form closes once the deployment has started, and the new app's page shows ea
 
 | Group | Field | Description |
 |---|---|---|
-| Environment | Env file | Path to a `.env` file inside the repo to load at start time, e.g. `.env.production`. |
+| Environment | Env file | Path to a `.env` file to load at start time: relative to the repository (e.g. `.env.production`), or an absolute path on the server, which the form can edit, see below. |
 | Environment | Variables | Key/value pairs passed directly to the process. These override values from the env file. |
 | Auto-deploy | Deploy automatically | Poll the branch and redeploy whenever it gets new commits. Off by default. |
 | Auto-deploy | Check every | Minutes between polls, 1 to 1440. Defaults to 5. |
@@ -563,9 +563,15 @@ The Deploy tab shows the saved configuration (repository, branch, folder on the 
 
 - **Redeploy now** runs the saved configuration straight away, after a one-click confirmation and without opening a form. It clones the configured branch into a new release folder, installs, builds, switches the app over and restarts the PM2 process. The running app is not touched before that switch.
 - **Roll back** next to an earlier release in the **Releases** card puts that release live again and restarts the app.
-- **Edit configuration** opens the deploy form pre-filled. **Save** only stores the configuration without touching the running process; **Save and redeploy** stores it and redeploys at once. Changing the repository URL or the branch therefore takes effect on the next redeploy.
+- **Edit configuration** opens the deploy form pre-filled. **Save** only stores the configuration without touching the running process; **Save and restart** stores it and restarts the app with it, without clone and build; **Save and redeploy** stores it and redeploys at once. Changing the repository URL or the branch therefore takes effect on the next redeploy.
 
 While a deploy runs, the Deploy tab shows its progress: each step with its state, and the live output of every command. The run stays on screen once it has finished, successful or not, until you dismiss it; a failed run offers **Try again** and a shortcut to the configuration. If the running release has uncommitted changes to tracked files, the redeploy pauses there and asks whether to leave them behind or cancel; turn on **Discard local changes without asking** under **Local changes on redeploy** to skip that question for this deployment. A second question comes up when the running release has files the new one would not have, see below. Progress is kept in the browser only, so after a page reload a running deploy shows its new output but not what came before.
+
+### Env file
+
+With an absolute **Env file** path, the deploy form shows the file's content below the path and lets you edit it. Saving writes it, readable by its owner only (mode 600, through a temp file and a rename); a missing file is created along with its folder (mode 700). The form only writes the file when you changed its content. PM2 only reads the environment when it starts the app, so the change takes effect with **Save and restart** (restart with the saved env file, variables and PM2 options, followed by the same health check as a deploy, without a new release) or the next deploy. The **Restart** button in the process header keeps the environment PM2 already has.
+
+Only a path outside the app folder can be edited this way: anything inside `DEPLOY_BASE_DIR/<app-name>` belongs to a release and would be gone after the next deploy. The file name has to be `.env`, `.env.<name>` or `<name>.env`, and PM2-Hawkeye's own `.env` is refused. A relative path keeps meaning a file from the repository and is not shown. The MCP server never reads or writes env files.
 
 ### Releases, shared paths and rollback
 

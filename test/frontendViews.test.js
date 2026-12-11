@@ -15,6 +15,7 @@ import {
   deriveAppName,
   deriveRunState,
   isFirstDeploy,
+  planRestart,
   planRollback,
   outputTone,
   planDeploy,
@@ -248,6 +249,7 @@ describe('frontend view helpers', () => {
         'start',
         'health',
       ]);
+      expect(planRestart(deployment).map((s) => s.stage)).to.deep.equal(['restart', 'health']);
       expect(pm2Summary(deployment.pm2_options)).to.equal('fork mode, 1 instance, restarts above 300 MB');
     });
 
@@ -325,7 +327,7 @@ describe('frontend view helpers', () => {
       expect(isFirstDeploy(deployment, { firstDeploy: true, lines: [] })).to.equal(true);
     });
 
-    it('treats a run that starts with the switch to another release as a rollback', () => {
+    it('tells rollbacks and restarts by the stage their run starts with', () => {
       let runs = recordDeployEvent(
         {},
         { deploymentId: 'a', stage: 'rollback', line: 'Switching a to release x...\n', status: 'running' },
@@ -342,6 +344,12 @@ describe('frontend view helpers', () => {
       );
       expect(runs.c.kind).to.equal('deploy');
       expect(runs.c.confirmStage).to.equal('start');
+      runs = recordDeployEvent(
+        runs,
+        { deploymentId: 'd', stage: 'restart', line: 'Restarting PM2 process d...\n', status: 'running' },
+        4,
+      );
+      expect(runs.d.kind).to.equal('restart');
     });
 
     it('picks the Deploy tab dot, first match wins', () => {

@@ -274,6 +274,30 @@ export function planRollback(deployment, release) {
   ];
 }
 
+/**
+ * The steps of a restart with the saved configuration (env file, variables,
+ * PM2 options), without clone and build. Mirrors `runRestart` in
+ * lib/service/deployRunner.js.
+ *
+ * @param {{ start_script?: string, health_url?: string|null }} deployment
+ * @returns {{ stage: string, title: string, skipped: boolean, code: string, command: string }[]}
+ */
+export function planRestart(deployment) {
+  return [
+    {
+      stage: 'restart',
+      title: 'Restart in PM2 with the saved settings',
+      skipped: false,
+      code: '',
+      command: deployment.start_script ?? '',
+    },
+    healthStep(deployment),
+  ];
+}
+
+/** Stages a run opens with when it is not a deploy. */
+const RUN_KIND_BY_FIRST_STAGE = { rollback: 'rollback', restart: 'restart' };
+
 /** Lines the deploy runner prints itself, as opposed to git or npm output. */
 const STEP_ANNOUNCEMENT =
   /^(Running |Cloning |Linking |Copying |Switching |Restarting PM2 process |Starting PM2 process |Checking |Watching |Rolling back |Local changes |Leaving them behind)/;
@@ -356,7 +380,7 @@ export const RUN_LIMITS = { deployments: 5, events: 500 };
  * @param {number} now
  * @param {boolean|undefined} firstDeploy
  * @param {boolean|undefined} [startsProcess]
- * @param {'deploy'|'rollback'} [kind]
+ * @param {'deploy'|'rollback'|'restart'} [kind]
  * @returns {object}
  */
 function emptyRun(now, firstDeploy, startsProcess, kind = 'deploy') {
@@ -399,11 +423,12 @@ function putRun(runs, deploymentId, run) {
  *
  * @param {Record<string, object>} runs - deploymentId → run.
  * @param {string} deploymentId
- * @param {{ firstDeploy?: boolean, startsProcess?: boolean, kind?: 'deploy'|'rollback', release?: string, now?: number }} [opts] -
+ * @param {{ firstDeploy?: boolean, startsProcess?: boolean, kind?: 'deploy'|'rollback'|'restart', release?: string, now?: number }} [opts] -
  *   `firstDeploy`, and `startsProcess` (PM2 has no process for it yet), are
  *   decided when the run starts, so the labels stay right after the
  *   deployment record and the process list change at the end of the run.
- *   `kind` is `rollback` for a switch back to `release`.
+ *   `kind` is `rollback` for a switch back to `release`, `restart` for a
+ *   restart with the saved configuration.
  * @returns {Record<string, object>}
  */
 export function startRun(
@@ -429,12 +454,13 @@ export function startRun(
  */
 export function recordDeployEvent(runs, event, now = Date.now()) {
   const existing = runs[event.deploymentId];
-  // A run that starts with the switch to another release is a rollback, for
-  // example one started by an MCP client.
+  // A run that starts with the switch to another release is a rollback (for
+  // example one started by an MCP client), one that starts with the restart
+  // a restart with the saved configuration.
   const run =
     existing && !existing.finishedAt
       ? existing
-      : emptyRun(now, undefined, undefined, event.stage === 'rollback' ? 'rollback' : 'deploy');
+      : emptyRun(now, undefined, undefined, RUN_KIND_BY_FIRST_STAGE[event.stage] ?? 'deploy');
   const finished = event.stage === 'done' || event.stage === 'error';
   return putRun(runs, event.deploymentId, {
     ...run,
