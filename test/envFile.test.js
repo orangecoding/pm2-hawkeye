@@ -7,8 +7,16 @@ import { strict as assert } from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import dotenv from 'dotenv';
 import config from '../lib/config.js';
-import { checkEnvFilePath, normalizeEnvContent, readEnvFile, writeEnvFile } from '../lib/service/envFile.js';
+import {
+  checkEnvFilePath,
+  formatEnvValue,
+  normalizeEnvContent,
+  readEnvFile,
+  updateEnvContent,
+  writeEnvFile,
+} from '../lib/service/envFile.js';
 import { releasesDir, sharedDir } from '../lib/service/releases.js';
 
 describe('envFile', () => {
@@ -65,6 +73,73 @@ describe('envFile', () => {
       assert.equal(normalizeEnvContent('A=\0').ok, false);
       assert.equal(normalizeEnvContent('x'.repeat(65_537)).ok, false);
       assert.equal(normalizeEnvContent(null).ok, false);
+    });
+  });
+
+  describe('updateEnvContent', () => {
+    it('changes, adds and removes variables and keeps everything else', () => {
+      const before = ['# database', 'DB_URL=postgres://old', '', 'export TOKEN="abc"', 'KEEP=1 # stays', 'GONE=x'].join(
+        '\n',
+      );
+      const result = updateEnvContent(before, {
+        set: { DB_URL: 'postgres://new', TOKEN: 'def', NEW: 'yes' },
+        unset: ['GONE', 'NOPE'],
+      });
+      assert.equal(result.ok, true);
+      assert.equal(
+        result.content,
+        ['# database', 'DB_URL=postgres://new', '', 'TOKEN=def', 'KEEP=1 # stays', 'NEW=yes'].join('\n'),
+      );
+      assert.deepEqual(result.changed, ['DB_URL', 'TOKEN']);
+      assert.deepEqual(result.added, ['NEW']);
+      assert.deepEqual(result.removed, ['GONE']);
+      assert.deepEqual(result.missing, ['NOPE']);
+    });
+
+    it('replaces a value that spans lines and drops repeated keys', () => {
+      const before = 'KEY="line one\nline two"\nOTHER=1\nKEY=again';
+      const result = updateEnvContent(before, { set: { KEY: 'flat' } });
+      assert.equal(result.content, 'KEY=flat\nOTHER=1');
+    });
+
+    it('starts an empty file', () => {
+      assert.equal(updateEnvContent('', { set: { A: '1' } }).content, 'A=1');
+    });
+
+    it('refuses bad names, a name in both lists and unwritable values, without echoing values', () => {
+      assert.equal(updateEnvContent('', { set: { 'BAD-NAME': '1' } }).ok, false);
+      assert.equal(updateEnvContent('', { set: { A: '1' }, unset: ['A'] }).ok, false);
+      assert.equal(updateEnvContent('', {}).ok, false);
+      const tooLong = updateEnvContent('', { set: { SECRET: 'x'.repeat(8193) } });
+      assert.equal(tooLong.ok, false);
+      assert.match(tooLong.error, /SECRET/);
+      // Every quote style and a line break: dotenv has no way to read that back.
+      const impossible = updateEnvContent('', { set: { SECRET: 'a\'b`c"d\ne' } });
+      assert.equal(impossible.ok, false);
+      assert.doesNotMatch(impossible.error, /a'b/);
+    });
+  });
+
+  describe('formatEnvValue', () => {
+    it('writes values dotenv reads back unchanged', () => {
+      const values = [
+        'plain',
+        '',
+        'hello world',
+        'a#b',
+        "it's",
+        'say "hi"',
+        'line1\nline2',
+        'x=y',
+        ' lead',
+        'C:\\dir',
+        '$HOME',
+      ];
+      for (const value of values) {
+        const line = `KEY=${formatEnvValue(value)}`;
+        assert.equal(dotenv.parse(line).KEY, value, line);
+      }
+      assert.equal(formatEnvValue('postgres://u@h:5432/db'), 'postgres://u@h:5432/db');
     });
   });
 

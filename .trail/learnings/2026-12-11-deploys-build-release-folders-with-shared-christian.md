@@ -15,6 +15,9 @@ touches:
   - "src/services/deployment.js#recordDeployEvent"
   - "src/components/DeployModal.jsx#useEnvFile"
   - test/releases.test.js
+  - "lib/service/envFile.js#updateEnvContent"
+  - "lib/service/deploymentOperations.js#updateDeploymentEnvFile"
+  - lib/transport/mcpTools.js
 ---
 
 ## Decided
@@ -31,6 +34,9 @@ A manual rollback sets watch_last_commit to the commit it left, so the watcher d
 - The content travels with the normal create/update body as `envFileContent` and is written before the record is saved. The form sends it only when the text differs from what it loaded, so an untouched Save never rewrites a hand-edited file.
 - runRestart opens with its own stage `restart`, not `start`. The client decides a run's kind from the first event it sees, and a run first seen at stage `start` is a deploy (the leftover-files question pauses there).
 - A failed restart is not undone: the code did not change, only the configuration did, and the old .env is gone.
+- update_env_file (MCP, write, off by default) sets and removes single variables instead of taking the whole file: agents never read a value, so a whole-content write would wipe what they do not know about. Answers list names only.
+- formatEnvValue writes plain, then '...', then `...`, then "..." with \n escapes, whichever dotenv reads back unchanged; a value no style can hold is refused, naming the variable but not the value.
+- restart: true after a written file never fails the call; a restart that cannot start is reported as restartError next to it.
 
 ## Tried and ruled out
 - Keeping the in-place fetch plus a separate backup copy: no atomic switch, and node_modules would be rebuilt in the live folder.
@@ -44,3 +50,4 @@ A manual rollback sets watch_last_commit to the commit it left, so the watcher d
 - The legacy plain folder is moved into .releases on the first deploy, named before the new release so the order of names stays the order they went live in.
 - The fake PM2 in test/releases.test.js has to keep `env` under `pm2_env.env`: activateDeployment checks every variable there and fails with "PM2 did not apply environment variable" otherwise.
 - PM2 only takes a new env when Hawkeye starts the app with the full options object (activateDeployment). The plain Restart button in the process header keeps the old env.
+- In test/mcp.test.js the temp env path contains "secrets", so "never returns values" is checked against the exact values, not the word secret.

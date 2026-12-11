@@ -571,7 +571,9 @@ While a deploy runs, the Deploy tab shows its progress: each step with its state
 
 With an absolute **Env file** path, the deploy form shows the file's content below the path and lets you edit it. Saving writes it, readable by its owner only (mode 600, through a temp file and a rename); a missing file is created along with its folder (mode 700). The form only writes the file when you changed its content. PM2 only reads the environment when it starts the app, so the change takes effect with **Save and restart** (restart with the saved env file, variables and PM2 options, followed by the same health check as a deploy, without a new release) or the next deploy. The **Restart** button in the process header keeps the environment PM2 already has.
 
-Only a path outside the app folder can be edited this way: anything inside `DEPLOY_BASE_DIR/<app-name>` belongs to a release and would be gone after the next deploy. The file name has to be `.env`, `.env.<name>` or `<name>.env`, and PM2-Hawkeye's own `.env` is refused. A relative path keeps meaning a file from the repository and is not shown. The MCP server never reads or writes env files.
+Only a path outside the app folder can be edited this way: anything inside `DEPLOY_BASE_DIR/<app-name>` belongs to a release and would be gone after the next deploy. The file name has to be `.env`, `.env.<name>` or `<name>.env`, and PM2-Hawkeye's own `.env` is refused. A relative path keeps meaning a file from the repository and is not shown.
+
+Agents can change the file with the `update_env_file` MCP tool (off by default, like every write tool): it sets or removes single variables and keeps comments and the other lines, under the same path rules. It never returns a value, only variable names, and the audit log records only that it was called on which deployment. With `restart: true` it starts the same restart as **Save and restart**. Turn it on only for agents you would show your secrets to: an agent that can set variables can also point the app at a server of its choosing.
 
 ### Releases, shared paths and rollback
 
@@ -662,7 +664,7 @@ Read tools are on by default. Write and destructive tools are off until you turn
 | `get_metrics` | read | CPU, memory and application metric history of a monitored process |
 | `get_host_metrics` | read | Host CPU, RAM and disk, current and history |
 | `list_deployments` | read | Deployments with repo, branch, shared paths, health URL, watch state, last run, recent deploys (commit, version, trigger) and release folders. Environment variable values are never returned, only their names |
-| `get_deployment_status` | read | Kind, status, stage, output tail and open question of the latest deploy or rollback run |
+| `get_deployment_status` | read | Kind, status, stage, output tail and open question of the latest deploy, rollback or restart run |
 | `list_actions` | read | Custom actions a process registered |
 | `get_log_level` | read | Current log level of a process that supports it |
 | `restart_process`, `stop_process`, `start_process` | write | PM2 lifecycle |
@@ -671,6 +673,7 @@ Read tools are on by default. Write and destructive tools are off until you turn
 | `trigger_action` | write | Run a custom action |
 | `create_deployment` | write | Clone, install, build and start a new app (runs code) |
 | `update_deployment` | write | Change fields of a deployment; env vars are merged, not replaced |
+| `update_env_file` | write | Set or remove variables in the deployment's env file on the server (created if missing). Answers with variable names only, never values. `restart` applies the change right away with the health check |
 | `redeploy` | write | Build a new release, switch to it and restart, with health check and rollback (runs code). `discardLocalChanges` skips the local-changes question |
 | `rollback_deployment` | write | Put an earlier release live again, with the same health check |
 | `confirm_deployment` | write | Answer the question of a running deploy (local changes, or files that would be left behind) |

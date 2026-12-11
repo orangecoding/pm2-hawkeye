@@ -20,7 +20,7 @@ it is missing.
 
 ## Non-goals / anti-goals
 
-- No MCP access: agents still never see env values, and cannot write the file.
+- Agents never see env values. (Writing was a non-goal at first; Chriz asked for an MCP tool the same day, see below.)
 - No automatic restore of the old .env after a failed restart (the run says it
   failed; edit and save again).
 - The plain Restart button in the process header keeps PM2's stored env.
@@ -49,6 +49,19 @@ it is missing.
 
 Reading for the form: `GET /api/deployments/env-file?path=...` returns
 `{ path, editable, reason?, exists, content }`, `Cache-Control: no-store`.
+
+## MCP tool (added 2026-12-11)
+
+Chriz asked for an MCP tool to change the .env. `update_env_file` (write, off by
+default) takes `set` (name -> value), `unset` (names) and `restart`. It edits
+the deployment's env file line by line: comments and other variables stay,
+repeats of a set name are dropped, new names go at the end; values are written
+plain or in the first quote style dotenv reads back unchanged. Same path rules
+as the form; a missing file is created. The answer lists names only (changed,
+added, removed, missing, all names in the file), never values. A restart that
+cannot start (never deployed) is reported next to the written file instead of
+failing the call. Setting the whole content at once was ruled out: an agent
+cannot read the file, so it would wipe what it does not know about.
 
 ## Left to the builder
 

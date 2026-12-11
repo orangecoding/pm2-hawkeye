@@ -10,6 +10,9 @@
  */
 
 import { expect } from 'chai';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import request from 'supertest';
 import app from '../lib/transport/server.js';
 import { getDb } from '../lib/storage/db.js';
@@ -274,6 +277,97 @@ describe('MCP endpoint', () => {
       expect(row.start_script).to.equal('server.js');
       expect(row.install_cmd).to.equal('npm ci');
       expect(JSON.parse(row.env_vars)).to.deep.equal({ KEEP: 'kept', CHANGE: 'new', ADD: 'added' });
+    });
+
+    describe('update_env_file', () => {
+      let dir;
+      let envPath;
+
+      beforeEach(() => {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-mcp-env-'));
+        envPath = path.join(dir, 'secrets', 'env-app', '.env');
+      });
+
+      afterEach(() => {
+        fs.rmSync(dir, { recursive: true, force: true });
+      });
+
+      /** A deployment that never deployed, so no call reaches PM2. */
+      function createEnvApp(envFile) {
+        createDeployment({
+          pm2Name: 'env-app',
+          repoUrl: 'https://github.com/example/env-app.git',
+          branch: 'main',
+          deployPath: path.join(dir, 'apps', 'env-app'),
+          startScript: 'server.js',
+          installCmd: 'skip',
+          pm2Options: envFile ? { env_file: envFile } : {},
+        });
+      }
+
+      it('is off until it is turned on', async () => {
+        const key = enableServer();
+        createEnvApp(envPath);
+        const result = await callTool(key, 'update_env_file', { deployment: 'env-app', set: { A: '1' } });
+        expect(result.isError).to.equal(true);
+        expect(fs.existsSync(envPath)).to.equal(false);
+      });
+
+      it('sets and removes variables and answers with names only', async () => {
+        const key = enableServer();
+        setToolOverrides({ update_env_file: true });
+        createEnvApp(envPath);
+        fs.mkdirSync(path.dirname(envPath), { recursive: true });
+        fs.writeFileSync(envPath, '# keep me\nOLD=old-secret\nGONE=bye\n');
+
+        const result = await callTool(key, 'update_env_file', {
+          deployment: 'env-app',
+          set: { OLD: 'new-secret', TOKEN: 'super secret value' },
+          unset: ['GONE'],
+        });
+
+        expect(result.isError).to.not.equal(true);
+        const text = result.content[0].text;
+        for (const value of ['new-secret', 'super secret value', 'old-secret', 'bye']) {
+          expect(text).to.not.contain(value);
+        }
+        const body = JSON.parse(text);
+        expect(body).to.include({ ok: true, path: envPath, created: false });
+        expect(body.changed).to.deep.equal(['OLD']);
+        expect(body.added).to.deep.equal(['TOKEN']);
+        expect(body.removed).to.deep.equal(['GONE']);
+        expect(body.names).to.deep.equal(['OLD', 'TOKEN']);
+        expect(fs.readFileSync(envPath, 'utf8')).to.equal("# keep me\nOLD=new-secret\nTOKEN='super secret value'\n");
+        expect(fs.statSync(envPath).mode & 0o777).to.equal(0o600);
+      });
+
+      it('creates the file, and reports a restart that cannot start next to it', async () => {
+        const key = enableServer();
+        setToolOverrides({ update_env_file: true });
+        createEnvApp(envPath);
+
+        const result = await callTool(key, 'update_env_file', {
+          deployment: 'env-app',
+          set: { A: '1' },
+          restart: true,
+        });
+
+        const body = JSON.parse(result.content[0].text);
+        expect(body.created).to.equal(true);
+        expect(body.restart).to.equal('not started');
+        expect(body.restartError).to.match(/Deploy it once first/);
+        expect(fs.readFileSync(envPath, 'utf8')).to.equal('A=1\n');
+      });
+
+      it('explains what to do when the deployment has no env file', async () => {
+        const key = enableServer();
+        setToolOverrides({ update_env_file: true });
+        createEnvApp(null);
+        const result = await callTool(key, 'update_env_file', { deployment: 'env-app', set: { A: '1' } });
+        expect(result.isError).to.equal(true);
+        expect(result.content[0].text).to.contain('has no env file');
+        expect(result.content[0].text).to.contain(path.join(dir, 'apps', '.shared', 'env-app', '.env'));
+      });
     });
 
     it('get_host_metrics returns the current reading and the history', async () => {
