@@ -754,7 +754,7 @@ export default function DeployPanel({
                   Applied on every deploy and restart. Values are not shown here.
                 </p>
                 <dl className="card-dl card-dl--side">
-                  <Row label="Env file">{envFile || 'None'}</Row>
+                  <Row label="Env file">{envFile ? <span className="num card-dl-break">{envFile}</span> : 'None'}</Row>
                   <Row label="Variables">
                     {envKeys.length > 0 ? (
                       <span className="code-chips">
