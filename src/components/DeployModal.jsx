@@ -470,13 +470,9 @@ export default function DeployModal({
   else if (postSetupScript.trim()) setupSummary = 'Post-setup';
 
   return (
-    <div
-      className="overlay overlay--top"
-      onClick={(e) => e.target === e.currentTarget && !submitting && onClose()}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-    >
+    // Closes on Escape or a button, never on a click next to it: a stray click
+    // would throw away a half-filled form.
+    <div className="overlay overlay--top" role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div ref={modalRef} className="modal modal--deploy" tabIndex={-1}>
         <div className="modal-header modal-header--stacked">
           <div className="modal-heading">

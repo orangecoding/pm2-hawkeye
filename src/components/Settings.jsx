@@ -20,7 +20,8 @@ const PAGES = [
 /**
  * Settings overlay.
  *
- * Closes on Escape or a backdrop click. Unsaved alerting changes are surfaced
+ * Closes on Escape or its close button, never on a click next to it, so a
+ * stray click does not throw away what was typed. Unsaved alerting changes are surfaced
  * in the dialog itself rather than through a native window.confirm(), which was
  * the only browser-chrome dialog left in the app and could not be styled or
  * dismissed consistently with everything else.
@@ -107,17 +108,8 @@ export default function Settings({ onClose, csrfToken, onCsrfRefresh, initialPag
     }
   }
 
-  /**
-   * Handle backdrop click - close only if clicking the backdrop itself.
-   *
-   * @param {React.MouseEvent} e
-   */
-  function handleOverlayClick(e) {
-    if (e.target === e.currentTarget) handleClose();
-  }
-
   return (
-    <div className="overlay" onClick={handleOverlayClick} role="dialog" aria-modal="true" aria-label="Settings">
+    <div className="overlay" role="dialog" aria-modal="true" aria-label="Settings">
       <div ref={modalRef} className="modal modal--settings" tabIndex={-1}>
         <nav className="settings-sidebar">
           <p className="section-label settings-sidebar-title">Settings</p>
