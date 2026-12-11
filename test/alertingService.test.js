@@ -13,10 +13,14 @@
 import { strict as assert } from 'node:assert';
 import {
   ALERTING_LOG_TAG,
+  DEDUP_MAX_ALERTS,
+  DEDUP_WINDOW_MS,
+  alertFingerprint,
   evaluateAndDispatch,
   matchesIgnorePattern,
   applyIgnorePatternChange,
   normalizeIgnorePattern,
+  resetAlertDedup,
 } from '../lib/service/alertingService.js';
 import { setSetting, setSettings } from '../lib/storage/alertingSettingsStorage.js';
 import { addMonitored, setAlertIgnorePatterns, setAlertsEnabled } from '../lib/storage/monitoringStorage.js';
@@ -52,6 +56,7 @@ function mockReporter(configOverride = {}) {
 describe('alertingService', () => {
   beforeEach(() => {
     cleanDb();
+    resetAlertDedup();
     // Default: error threshold, every mode.
     setSettings({
       'alert.mode': 'every',
@@ -304,6 +309,147 @@ describe('alertingService', () => {
 
     const payloadTime = new Date(payload.time).getTime();
     assert.ok(payloadTime >= before && payloadTime <= after, 'time should be close to now');
+  });
+
+  describe('repeated messages', () => {
+    /** Two lines of one error, as they come in from a burst: other IP, other second. */
+    const occurrence = (ip, second) =>
+      `2026-12-11T17:00:0${second}: [error]: tracking: error receiving metrics {"ip":"${ip}"}\n` +
+      `2026-12-11T17:00:0${second}:     err: AbortError: This operation was aborted`;
+
+    it('sends the same message at most three times', async () => {
+      const reporter = mockReporter();
+      for (let i = 0; i < 5; i++) {
+        await evaluateAndDispatch('test-app', 'error', 'boom', [reporter]);
+      }
+      assert.strictEqual(reporter.calls.length, DEDUP_MAX_ALERTS);
+    });
+
+    it('counts entries that differ only in numbers and ids as the same message', async () => {
+      const reporter = mockReporter();
+      await evaluateAndDispatch('test-app', 'error', occurrence('94.31.67.184', 5), [reporter]);
+      await evaluateAndDispatch('test-app', 'error', occurrence('104.131.121.89', 5), [reporter]);
+      await evaluateAndDispatch('test-app', 'error', occurrence('51.68.123.10', 6), [reporter]);
+      await evaluateAndDispatch('test-app', 'error', occurrence('81.88.147.66', 6), [reporter]);
+
+      assert.strictEqual(reporter.calls.length, 3);
+      assert.match(reporter.calls[2].log, /51\.68\.123\.10/, 'the alert carries the entry as it was logged');
+    });
+
+    it('keeps different messages and different processes apart', async () => {
+      addMonitored('other-app');
+      const reporter = mockReporter();
+      for (let i = 0; i < 4; i++) {
+        await evaluateAndDispatch('test-app', 'error', 'storage failed', [reporter]);
+      }
+      await evaluateAndDispatch('test-app', 'error', 'tracking failed', [reporter]);
+      await evaluateAndDispatch('other-app', 'error', 'storage failed', [reporter]);
+
+      assert.strictEqual(reporter.calls.length, 5);
+    });
+
+    it('lets a burst of concurrent entries through only three times', async () => {
+      const reporter = mockReporter();
+      await Promise.all(
+        Array.from({ length: 10 }, (_, i) =>
+          evaluateAndDispatch('test-app', 'error', occurrence(`10.0.0.${i}`, 5), [reporter]),
+        ),
+      );
+      assert.strictEqual(reporter.calls.length, 3);
+    });
+
+    it('sends the message again once the oldest alert left the window', async () => {
+      const reporter = mockReporter();
+      const realNow = Date.now;
+      let now = realNow();
+      Date.now = () => now;
+      try {
+        for (let i = 0; i < 3; i++) {
+          await evaluateAndDispatch('test-app', 'error', 'boom', [reporter]);
+          now += 60 * 1000;
+        }
+        await evaluateAndDispatch('test-app', 'error', 'boom', [reporter]);
+        assert.strictEqual(reporter.calls.length, 3, 'fourth one inside the window is dropped');
+
+        // The first alert was sent 3 minutes ago and leaves the window 10 minutes after it was sent.
+        now += DEDUP_WINDOW_MS - 3 * 60 * 1000 - 1;
+        await evaluateAndDispatch('test-app', 'error', 'boom', [reporter]);
+        assert.strictEqual(reporter.calls.length, 3, 'one millisecond before the first alert leaves the window');
+
+        now += 1;
+        await evaluateAndDispatch('test-app', 'error', 'boom', [reporter]);
+        assert.strictEqual(reporter.calls.length, 4);
+      } finally {
+        Date.now = realNow;
+      }
+    });
+
+    it('does not count an alert no reporter accepted', async () => {
+      let attempts = 0;
+      const reporter = {
+        name: 'failing',
+        config: {},
+        send: async () => {
+          attempts += 1;
+          throw new Error('network timeout');
+        },
+      };
+      for (let i = 0; i < 5; i++) {
+        await evaluateAndDispatch('test-app', 'error', 'boom', [reporter]);
+      }
+      assert.strictEqual(attempts, 5);
+    });
+
+    it('does not count an entry the throttle held back', async () => {
+      addMonitored('throttle-dedup-app');
+      setSettings({
+        'alert.mode': 'throttle',
+        'alert.throttleMinutes': '1',
+        'alert.logLevelThreshold': '["error"]',
+      });
+      const reporter = mockReporter();
+      const realNow = Date.now;
+      let now = realNow();
+      Date.now = () => now;
+      try {
+        await evaluateAndDispatch('throttle-dedup-app', 'error', 'boom', [reporter]);
+        // Held back by the one-minute throttle: these must not use up the three slots.
+        for (let i = 0; i < 5; i++) {
+          await evaluateAndDispatch('throttle-dedup-app', 'error', 'boom', [reporter]);
+        }
+        now += 61 * 1000;
+        await evaluateAndDispatch('throttle-dedup-app', 'error', 'boom', [reporter]);
+        now += 61 * 1000;
+        await evaluateAndDispatch('throttle-dedup-app', 'error', 'boom', [reporter]);
+        now += 61 * 1000;
+        await evaluateAndDispatch('throttle-dedup-app', 'error', 'boom', [reporter]);
+
+        assert.strictEqual(reporter.calls.length, 3);
+      } finally {
+        Date.now = realNow;
+      }
+    });
+  });
+});
+
+describe('alertFingerprint', () => {
+  it('replaces numbers, so timestamps, IPv4 addresses and ports compare equal', () => {
+    assert.strictEqual(
+      alertFingerprint('2026-12-11T17:00:05: connect to 10.0.0.1:5432 failed'),
+      alertFingerprint('2026-12-12T09:13:59: connect to 192.168.178.20:6543 failed'),
+    );
+  });
+
+  it('replaces hex ids, hashes and IPv6 groups', () => {
+    assert.strictEqual(
+      alertFingerprint('device 8b41b0d27d483db5 at 2a05:d014:1c06:5f09::1 rejected'),
+      alertFingerprint('device 26bef806441e5325 at fe80:abc1:22ff:9e01::7 rejected'),
+    );
+  });
+
+  it('keeps words, also those made of hex letters', () => {
+    assert.notStrictEqual(alertFingerprint('cache miss on feed'), alertFingerprint('cache miss on face'));
+    assert.strictEqual(alertFingerprint('a  decade\n\tadded'), 'a decade added');
   });
 });
 

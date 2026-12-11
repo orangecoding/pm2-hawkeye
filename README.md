@@ -440,8 +440,9 @@ Log lines captured from your PM2 processes flow through a detection pipeline:
 2. **Threshold check** - the detected level is compared against the set of levels you selected in Settings. If the level is not in the set, the line is silently discarded.
 3. **Per-process mute check** - if alerts are switched off for that process in its **Manage** tab, the alert is skipped.
 4. **Ignored messages** - if the log entry matches one of the ignore patterns of that process, the alert is skipped. An ignored entry does not start a throttle window.
-5. **Throttle check** - in *throttle* mode a second alert for the same process is suppressed until the configured cool-down window has elapsed. In *every match* mode all qualifying lines trigger a notification.
-6. **Dispatch** - all enabled reporters are called concurrently. A failure in one reporter does not block the others.
+5. **Repeated messages** - the same message of the same process alerts at most 3 times within 10 minutes, in both modes. Numbers and hex ids are left out of the comparison, so entries that differ only in a timestamp, an IP address, a port or an id count as the same message. The copies after the third are still stored and shown under **Logs**. An alert that no reporter accepted does not count.
+6. **Throttle check** - in *throttle* mode a second alert for the same process is suppressed until the configured cool-down window has elapsed. In *every match* mode all qualifying lines trigger a notification, apart from the repeated messages above.
+7. **Dispatch** - all enabled reporters are called concurrently. A failure in one reporter does not block the others.
 
 ### Settings UI
 

@@ -309,7 +309,9 @@ export default function AlertingSettings({ settings, onChange, onSave, saving, s
               />
               <span>
                 <strong>Every match</strong>
-                <span className="hint">One notification per matching log line.</span>
+                <span className="hint">
+                  One notification per matching log line. The same message sends at most 3 in 10 minutes.
+                </span>
               </span>
             </label>
             <label className="choice">
