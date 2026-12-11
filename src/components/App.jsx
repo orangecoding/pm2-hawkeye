@@ -720,6 +720,32 @@ export default function App() {
   );
 
   /**
+   * Put an earlier release of a deployment live again. The run shows in the
+   * Deploy tab as its progress arrives.
+   *
+   * @param {object} deployment - Deployment record.
+   * @param {string} release - Name of the release folder.
+   */
+  const onRollback = useCallback(
+    async (deployment, release) => {
+      setDeployRuns((runs) =>
+        startRun(runs, deployment.id, { kind: 'rollback', release, firstDeploy: false, startsProcess: false }),
+      );
+      try {
+        await fetchWithCsrf(`/api/deployments/${deployment.id}/rollback`, {
+          onCsrfRefresh: refreshCsrf,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ release }),
+        });
+      } catch (err) {
+        failRun(deployment.id, err.message);
+      }
+    },
+    [refreshCsrf, failRun],
+  );
+
+  /**
    * Called by DeployModal once the server has accepted a new deployment.
    * Closes the modal and opens the deployment's page, which shows the run.
    * Progress that arrived before the id was known is already in deployRuns.
@@ -1099,6 +1125,7 @@ export default function App() {
       run={shownRun}
       hasProcess={!selectedOfflineDeployment}
       onRedeploy={onRedeploy}
+      onRollback={onRollback}
       onEdit={onEditDeployment}
       onConfirm={onConfirmDeploy}
       onDismiss={onDismissRun}

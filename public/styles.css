@@ -3528,6 +3528,26 @@ h4 {
     border-bottom: 0.0625rem solid var(--border);
   }
 }
+.code-chips--start {
+  justify-content: flex-start;
+}
+.release-list dd {
+  padding-top: var(--s-2);
+  padding-bottom: var(--s-2);
+}
+.release-list dt {
+  display: flex;
+  align-items: center;
+  padding-top: var(--s-2);
+  padding-bottom: var(--s-2);
+}
+.release-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 1.75rem;
+}
 /* ── Update banner ──────────────────────────────────────────────────────────
    Pill anchored to the bottom-right that expands into the release notes.
    The pill used to carry a triple outer glow and an infinitely pulsing dot,

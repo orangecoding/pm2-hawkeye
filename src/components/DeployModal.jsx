@@ -3,7 +3,7 @@
  * Licensed under Apache-2.0 with Commons Clause and Attribution/Naming Clause
  */
 
-import React, { cloneElement, isValidElement, useCallback, useId, useRef, useState } from 'react';
+import React, { cloneElement, isValidElement, useCallback, useId, useMemo, useRef, useState } from 'react';
 import { fetchWithCsrf } from '../services/api.js';
 import { deriveAppName, normalizePm2Number, planDeploy, pm2Summary } from '../services/deployment.js';
 import { useDialogFocus } from '../services/dialog.js';
@@ -200,7 +200,7 @@ function previewSteps(draft, { firstDeploy, name }) {
     .filter((step) => ['clone', 'install', 'build', 'start'].includes(step.stage))
     .map((step) => {
       let note = '';
-      if (step.stage === 'clone' && !firstDeploy) note = 'Untracked files such as .env stay';
+      if (step.stage === 'clone' && !firstDeploy) note = 'Into a new release folder';
       if (step.stage === 'install' && step.skipped) note = 'Skipped';
       if (step.stage === 'build' && step.skipped) note = 'Skipped, no build command';
       if (step.stage === 'start') note = `as ${name}, ${pm2Summary(draft.pm2_options)}`;
@@ -271,6 +271,8 @@ export default function DeployModal({
   const [discardLocalChanges, setDiscardLocalChanges] = useState(() =>
     Boolean(editingDeployment?.discard_local_changes),
   );
+  const [sharedPaths, setSharedPaths] = useState(() => (editingDeployment?.shared_paths ?? []).join('\n'));
+  const [healthUrl, setHealthUrl] = useState(() => editingDeployment?.health_url ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -285,6 +287,14 @@ export default function DeployModal({
   const shownName = name.trim() || 'my-app';
   const envCount = envVars.filter((v) => v.key.trim()).length;
   const fullInstallCmd = installArgs.trim() ? `${installCmd} ${installArgs.trim()}` : installCmd;
+  const sharedPathList = useMemo(
+    () =>
+      sharedPaths
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean),
+    [sharedPaths],
+  );
 
   /** Build the shared payload object from current form state. */
   const buildPayload = useCallback(() => {
@@ -320,6 +330,8 @@ export default function DeployModal({
       watchEnabled,
       watchIntervalMinutes: Number(watchIntervalMinutes) || DEFAULT_WATCH_INTERVAL_MINUTES,
       discardLocalChanges,
+      sharedPaths: sharedPathList,
+      healthUrl: healthUrl.trim(),
     };
   }, [
     envVars,
@@ -334,6 +346,8 @@ export default function DeployModal({
     watchEnabled,
     watchIntervalMinutes,
     discardLocalChanges,
+    sharedPathList,
+    healthUrl,
   ]);
 
   const onSubmit = useCallback(
@@ -572,7 +586,7 @@ export default function DeployModal({
                 >
                   <Toggle
                     label="Deploy automatically when the branch gets new commits"
-                    hint="Hawkeye polls the remote branch and runs the same redeploy it runs when you click Redeploy now. Local changes in the deploy folder are discarded without asking, since nobody is there to confirm."
+                    hint="Hawkeye polls the remote branch and runs the same redeploy it runs when you click Redeploy now. Local changes in the running release are discarded without asking, since nobody is there to confirm. Files that only the running release has stop the deploy instead, see Shared paths."
                     checked={watchEnabled}
                     onChange={setWatchEnabled}
                   />
@@ -596,10 +610,44 @@ export default function DeployModal({
                 >
                   <Toggle
                     label="Discard local changes without asking"
-                    hint="When a redeploy finds modified tracked files in the deploy folder, it runs git reset --hard before updating instead of pausing to ask. Untracked files are kept."
+                    hint="When a redeploy finds modified tracked files in the running release, it goes on with a clean clone instead of pausing to ask. The edits stay in the old release folder until it is cleaned up."
                     checked={discardLocalChanges}
                     onChange={setDiscardLocalChanges}
                   />
+                </Option>
+
+                <Option
+                  title="Shared paths"
+                  summary={sharedPathList.length ? sharedPathList.join(', ') : 'None'}
+                  defaultOpen={sharedPathList.length > 0}
+                >
+                  <Field
+                    label="Files and folders every release shares"
+                    hint="One per line, relative to the repository, e.g. db or data/uploads. Every deploy builds a new release folder, so anything the app writes at runtime (a SQLite folder, uploads, a hand-made .env) belongs here. The next deploy moves it from the running release into a shared folder and links it into every release."
+                  >
+                    <textarea
+                      className="textarea"
+                      rows={3}
+                      placeholder={'db\ndata/uploads'}
+                      value={sharedPaths}
+                      onChange={(e) => setSharedPaths(e.target.value)}
+                    />
+                  </Field>
+                </Option>
+
+                <Option title="Health check" summary={healthUrl.trim() ? healthUrl.trim() : 'Process stays up'}>
+                  <Field
+                    label="Health URL"
+                    hint="After every deploy the app has to stay up for 30 s without a restart. With a URL it also has to answer it with 2xx in that time. Otherwise the previous release goes live again."
+                  >
+                    <input
+                      className="input"
+                      type="url"
+                      placeholder="http://127.0.0.1:3000/health"
+                      value={healthUrl}
+                      onChange={(e) => setHealthUrl(e.target.value)}
+                    />
+                  </Field>
                 </Option>
 
                 <Option title="Setup scripts" summary={setupSummary}>
@@ -617,7 +665,7 @@ export default function DeployModal({
                   </Field>
                   <Field
                     label="Post-setup script"
-                    hint="Shell script run inside the repository after building and before PM2 starts. Use it for migrations."
+                    hint="Shell script run inside the new release after building and before PM2 starts. Use it for migrations."
                   >
                     <textarea
                       className="textarea"

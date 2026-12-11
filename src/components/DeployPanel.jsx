@@ -7,6 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import ConfirmButton from './ConfirmButton.jsx';
 import {
   ArrowClockwise,
+  ArrowCounterClockwise,
   CheckCircle,
   CircleNotch,
   Info,
@@ -19,12 +20,15 @@ import { formatClock } from '../services/chart.js';
 import { formatAgo, formatDateTime } from '../services/format.js';
 import {
   deriveRunState,
+  HEALTH_WINDOW_SECONDS,
   isFirstDeploy,
   isRunActive,
   offlineStatus,
   outputTone,
   planDeploy,
+  planRollback,
   pm2Summary,
+  versionLabel,
 } from '../services/deployment.js';
 
 /** Branch watcher tick, see lib/service/branchWatcher.js. */
@@ -70,15 +74,19 @@ function EditButton({ onClick, sunken = true }) {
  *
  * @param {{ stage: string, skipped: boolean }} step
  * @param {object} deployment
- * @param {boolean} firstDeploy
  * @returns {string}
  */
-function stepNote(step, deployment, firstDeploy) {
+function stepNote(step, deployment) {
   if (step.stage === 'install' && step.skipped) return 'Skipped';
   if (step.skipped) return 'Not set, skipped';
-  if (step.stage === 'clone') return firstDeploy ? 'Into the folder above' : 'Untracked files such as .env stay';
-  if (step.stage === 'post_setup') return 'Runs inside the repository';
+  if (step.stage === 'clone') return 'A folder of its own, the running app is not touched';
+  if (step.stage === 'post_setup') return 'Runs inside the new release';
   if (step.stage === 'start') return pm2Summary(deployment.pm2_options);
+  if (step.stage === 'health') {
+    return deployment.health_url
+      ? `Up for ${HEALTH_WINDOW_SECONDS} s and a 2xx answer, else rolled back`
+      : `Up for ${HEALTH_WINDOW_SECONDS} s without a crash, else rolled back`;
+  }
   return '';
 }
 
@@ -111,13 +119,15 @@ export function StepList({ steps, compact = false }) {
 }
 
 /**
- * Callout and buttons for a deployment that waits for the user: the deploy
- * folder has tracked local changes the update would overwrite. This is a
- * bespoke prompt, not a ConfirmButton, because the server raises it.
+ * Callout and buttons for a deployment that waits for the user. At stage
+ * `clone` the running release has tracked local changes the new release
+ * would not have; at stage `start` it has untracked files (data, a hand-made
+ * .env) that are not shared paths. This is a bespoke prompt, not a
+ * ConfirmButton, because the server raises it.
  *
- * @param {{ deployment: object, changes: string, onConfirm: (confirmed: boolean) => Promise<void>, onEdit: () => void }} props
+ * @param {{ deployment: object, changes: string, stage: string|null, onConfirm: (confirmed: boolean) => Promise<void>, onEdit: () => void }} props
  */
-function ConfirmCallout({ deployment, changes, onConfirm, onEdit }) {
+function ConfirmCallout({ deployment, changes, stage, onConfirm, onEdit }) {
   const [busy, setBusy] = useState(false);
   const ref = useRef(null);
 
@@ -138,12 +148,38 @@ function ConfirmCallout({ deployment, changes, onConfirm, onEdit }) {
     await onConfirm(confirmed);
   };
 
+  if (stage === 'start') {
+    return (
+      <div className="callout callout--warning callout--stack" role="alert" ref={ref}>
+        <p className="callout-title">Files would be left behind</p>
+        <p className="callout-text">
+          The running release has these files and the new one does not. They are not shared paths, so{' '}
+          {deployment.pm2_name} would not see them after the switch. They stay in the old release folder until it is
+          cleaned up.
+        </p>
+        <pre className="code-block">{changes}</pre>
+        <div className="callout-actions">
+          <button type="button" className="btn btn--danger" disabled={busy} onClick={() => answer(true)}>
+            Leave them behind and continue
+          </button>
+          <button type="button" className="btn" disabled={busy} onClick={() => answer(false)}>
+            Cancel deployment
+          </button>
+        </div>
+        <p className="hint">
+          Data the app writes, such as a database folder, belongs in Shared paths in the{' '}
+          <ActionLink onClick={onEdit}>configuration</ActionLink>. Then every release uses the same files.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="callout callout--warning callout--stack" role="alert" ref={ref}>
-      <p className="callout-title">The deploy folder has local changes</p>
+      <p className="callout-title">The running release has local changes</p>
       <p className="callout-text">
-        Updating to the latest <span className="num">{deployment.branch}</span> would overwrite these files. Discard
-        them to continue, or cancel the deployment. Untracked files stay either way.
+        The new release is a clean clone of <span className="num">{deployment.branch}</span>, so these edits would not
+        come along. Discard them to continue, or cancel the deployment.
       </p>
       <pre className="code-block">{changes}</pre>
       <div className="callout-actions">
@@ -192,14 +228,19 @@ const STEP_ICONS = {
 function DeployRun({ deployment, run, hasProcess, onRedeploy, onEdit, onConfirm, onDismiss, onOpenLogs }) {
   const outputRef = useRef(null);
   const name = deployment.pm2_name;
-  const firstDeploy = isFirstDeploy(deployment, run);
+  const rollback = run?.kind === 'rollback';
+  const firstDeploy = !rollback && isFirstDeploy(deployment, run);
   // No old version runs while PM2 has no process: a first deploy, or a
   // deployment whose process was deleted. A run started here remembers it,
   // since the process shows up in PM2 before the run panel goes away.
-  const startsProcess = firstDeploy || (run?.startsProcess ?? !hasProcess);
-  const steps = planDeploy(deployment, { firstDeploy, startsProcess }).filter((s) => !s.skipped);
+  const startsProcess = !rollback && (firstDeploy || (run?.startsProcess ?? !hasProcess));
+  const steps = rollback
+    ? planRollback(deployment, run?.release)
+    : planDeploy(deployment, { firstDeploy, startsProcess }).filter((s) => !s.skipped);
   const lines = run?.lines ?? [];
-  const { states, outcome, failedIndex, exitCode } = deriveRunState(steps, lines);
+  const { states, outcome, failedIndex, error, exitCode } = deriveRunState(steps, lines);
+  // A failure after the switch puts the release that ran before back.
+  const restored = /(Rolled back to release|Switched back to release) /.test(error);
   const startedBeforeLoad = !run && deployment.deploying;
   const activeIndex = states.findIndex((s) => s === 'active');
   const failedStep = steps[failedIndex];
@@ -220,9 +261,12 @@ function DeployRun({ deployment, run, hasProcess, onRedeploy, onEdit, onConfirm,
     sub = `Nothing has changed yet. ${name} keeps running the old version.`;
   } else if (outcome === 'failed') {
     icon = <WarningCircle size={18} weight="fill" />;
-    if (failedStep?.stage === 'start') {
-      title = `${failedStep.title} failed`;
-      sub = 'Check the output below.';
+    if (rollback) {
+      title = 'Rollback failed';
+      sub = restored ? `${name} runs the release it ran before.` : 'Check the output below.';
+    } else if (failedStep?.stage === 'health' || failedStep?.stage === 'start') {
+      title = failedStep.stage === 'health' ? 'Health check failed' : `${failedStep.title} failed`;
+      sub = restored ? `${name} was rolled back and runs the previous release again.` : 'Check the output below.';
     } else {
       title = `${firstDeploy ? 'Deploy' : 'Redeploy'} failed at ${failedStep?.title ?? 'the first step'}`;
       sub = startsProcess
@@ -231,10 +275,19 @@ function DeployRun({ deployment, run, hasProcess, onRedeploy, onEdit, onConfirm,
     }
   } else if (outcome === 'success') {
     icon = <CheckCircle size={18} weight="fill" />;
-    title = firstDeploy ? 'Deployed' : 'Redeployed';
-    sub = startsProcess
-      ? `${name} started at ${finishedAt}.`
-      : `${name} restarted at ${finishedAt} with the latest ${deployment.branch}.`;
+    if (rollback) {
+      title = 'Rolled back';
+      sub = `${name} restarted at ${finishedAt} with an earlier release.`;
+    } else {
+      title = firstDeploy ? 'Deployed' : 'Redeployed';
+      sub = startsProcess
+        ? `${name} started at ${finishedAt}.`
+        : `${name} restarted at ${finishedAt} with the latest ${deployment.branch}.`;
+    }
+  } else if (rollback) {
+    icon = <CircleNotch size={18} className="spin" />;
+    title = `Rolling back ${name}`;
+    sub = activeIndex >= 0 ? `Step ${activeIndex + 1} of ${steps.length}: ${steps[activeIndex].title}.` : 'Starting.';
   } else {
     icon = <CircleNotch size={18} className="spin" />;
     title = `${firstDeploy ? 'Deploying' : 'Redeploying'} ${name}`;
@@ -278,7 +331,7 @@ function DeployRun({ deployment, run, hasProcess, onRedeploy, onEdit, onConfirm,
             <p className="card-hint card-hint--tight">{sub}</p>
           </div>
           <div className="deploy-run-actions">
-            {outcome === 'failed' && (
+            {outcome === 'failed' && !rollback && (
               <>
                 <EditButton onClick={() => onEdit(deployment)} />
                 <button type="button" className="btn btn--primary" onClick={() => onRedeploy(deployment)}>
@@ -319,6 +372,7 @@ function DeployRun({ deployment, run, hasProcess, onRedeploy, onEdit, onConfirm,
               <ConfirmCallout
                 deployment={deployment}
                 changes={run.confirmChanges}
+                stage={run.confirmStage}
                 onConfirm={(confirmed) => onConfirm(deployment.id, confirmed)}
                 onEdit={() => onEdit(deployment)}
               />
@@ -332,7 +386,7 @@ function DeployRun({ deployment, run, hasProcess, onRedeploy, onEdit, onConfirm,
               <div className="output-box-body" ref={outputRef}>
                 {shownLines.map((entry, i) => (
                   <div key={i} className="output-line" data-tone={outputTone(entry)}>
-                    {entry.stage === 'done' ? 'Deployed.' : entry.line}
+                    {entry.stage === 'done' ? (rollback ? 'Rolled back.' : 'Deployed.') : entry.line}
                   </div>
                 ))}
                 {outcome === 'running' && (
@@ -447,6 +501,7 @@ export default function DeployPanel({
   run,
   hasProcess,
   onRedeploy,
+  onRollback,
   onEdit,
   onConfirm,
   onDismiss,
@@ -459,9 +514,11 @@ export default function DeployPanel({
   const firstDeploy = deployment.last_deployed_at == null;
   const steps = planDeploy(deployment, { firstDeploy, startsProcess: !hasProcess }).map((step) => ({
     ...step,
-    note: stepNote(step, deployment, firstDeploy),
+    note: stepNote(step, deployment),
   }));
   const envKeys = Object.keys(deployment.env_vars ?? {});
+  const releases = deployment.releases ?? [];
+  const sharedPaths = deployment.shared_paths ?? [];
   const envFile = deployment.pm2_options?.env_file;
   const watching = Boolean(deployment.watch_enabled);
   const lastCheck = deployment.watch_last_checked_at;
@@ -533,6 +590,26 @@ export default function DeployPanel({
               <Row label="Folder on this server">
                 <span className="num card-dl-break card-dl-dim">{deployment.deploy_path}</span>
               </Row>
+              <Row label="Shared paths">
+                {sharedPaths.length > 0 ? (
+                  <span className="code-chips code-chips--start">
+                    {sharedPaths.map((shared) => (
+                      <span key={shared} className="code-chip code-chip--dim">
+                        {shared}
+                      </span>
+                    ))}
+                  </span>
+                ) : (
+                  <span className="card-dl-muted">None, every release has its own files</span>
+                )}
+              </Row>
+              <Row label="Health check">
+                {deployment.health_url ? (
+                  <span className="num card-dl-break">{deployment.health_url}</span>
+                ) : (
+                  <span className="card-dl-muted">Process stays up for {HEALTH_WINDOW_SECONDS} s</span>
+                )}
+              </Row>
               <Row label="Last deployed">
                 {deployment.last_deployed_at ? (
                   <>
@@ -554,6 +631,50 @@ export default function DeployPanel({
             </dl>
           </section>
 
+          {hasProcess && (
+            <section className="card" aria-labelledby="deploy-releases">
+              <div className="card-head">
+                <h2 id="deploy-releases" className="card-title">
+                  Releases
+                </h2>
+                <p className="card-hint">
+                  {releases.length > 0
+                    ? 'Every deploy builds a folder of its own and the app folder points at the live one. Rolling back points it at an earlier one and restarts the app, with the same health check as a deploy.'
+                    : `${name} still runs from a plain folder. The next deploy turns it into the first release.`}
+                </p>
+              </div>
+              {releases.length > 0 && (
+                <dl className="card-dl release-list">
+                  {releases.map((release) => (
+                    <Row key={release.name} label={formatDateTime(release.builtAt)}>
+                      <span className="release-row">
+                        <span className="code-chips code-chips--start">
+                          {versionLabel({ version: release.version }) && (
+                            <span className="code-chip">{versionLabel({ version: release.version })}</span>
+                          )}
+                          <span className="code-chip code-chip--dim">{release.commit ?? 'unknown commit'}</span>
+                        </span>
+                        {release.active ? (
+                          <span className="tag tag--accent">Live</span>
+                        ) : (
+                          <ConfirmButton
+                            label="Roll back"
+                            size="sm"
+                            question={`Put the release from ${formatDateTime(release.builtAt)} live again?`}
+                            icon={<ArrowCounterClockwise size={12} />}
+                            disabled={active}
+                            title={active ? 'A deployment of this app is running' : undefined}
+                            choices={[{ label: 'Roll back', onConfirm: () => onRollback(deployment, release.name) }]}
+                          />
+                        )}
+                      </span>
+                    </Row>
+                  ))}
+                </dl>
+              )}
+            </section>
+          )}
+
           <section className="card" aria-labelledby="deploy-steps">
             <div className="card-head">
               <h2 id="deploy-steps" className="card-title">
@@ -561,8 +682,8 @@ export default function DeployPanel({
               </h2>
               <p className="card-hint">
                 {hasProcess
-                  ? 'These steps run in order. Steps that are not set up are skipped. If one fails, the steps after it do not run and the running process stays as it is.'
-                  : 'The first deploy clones the repository. Later redeploys fetch the branch instead.'}
+                  ? 'These steps run in order. Steps that are not set up are skipped. Until the switch the running app is not touched, so a failed step changes nothing. If the app fails the health check, the previous release goes live again.'
+                  : 'Every deploy clones the branch into a release folder of its own and switches the app folder to it once it is built.'}
               </p>
             </div>
             <StepList steps={steps} />

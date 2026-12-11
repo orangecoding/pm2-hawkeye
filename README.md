@@ -504,11 +504,14 @@ PM2-Hawkeye can clone, install, build, and register new Node.js applications dir
 Click **New deployment** in the top bar to open the deploy form. Four fields are required (repository URL, branch, app name, start script), and the app name fills itself in from the repository URL until you edit it. Everything else is folded into collapsible option groups that show their current value on the summary line. Next to the form, a preview lists the exact steps and commands the deployment will run, updated as you type. Hit **Deploy** and PM2-Hawkeye will:
 
 1. Run an optional pre-setup shell script (e.g. install system dependencies)
-2. `git clone` the repository into `DEPLOY_BASE_DIR/<app-name>` (default: `./apps/<app-name>`)
+2. `git clone` the repository into a new release folder, `DEPLOY_BASE_DIR/.releases/<app-name>/<time>-<commit>` (default base: `./apps`)
 3. Run the install command (`npm install`, `yarn`, or `pnpm install`)
 4. Run an optional build command (e.g. `npm run build`)
 5. Run an optional post-setup shell script (e.g. run database migrations)
-6. Register and start the process with PM2
+6. Point `DEPLOY_BASE_DIR/<app-name>` at the new release, then register and start the process with PM2
+7. Watch the app for 30 seconds and roll back if it does not stay up
+
+See [Releases, shared paths and rollback](#releases-shared-paths-and-rollback) for what that means for files your app writes.
 
 The form closes once the deployment has started, and the new app's page shows each step live in its **Deploy** tab, together with the output of every command. You can switch to another process meanwhile; the deployment keeps running on the server even if you close the page.
 
@@ -539,9 +542,11 @@ The form closes once the deployment has started, and the new app's page shows ea
 | Environment | Variables | Key/value pairs passed directly to the process. These override values from the env file. |
 | Auto-deploy | Deploy automatically | Poll the branch and redeploy whenever it gets new commits. Off by default. |
 | Auto-deploy | Check every | Minutes between polls, 1 to 1440. Defaults to 5. |
-| Local changes on redeploy | Discard local changes without asking | When a redeploy finds modified tracked files in the deploy directory, run `git reset --hard` straight away instead of pausing to ask. Untracked files are kept. Off by default. |
+| Local changes on redeploy | Discard local changes without asking | When a redeploy finds modified tracked files in the running release, go on with the clean clone instead of pausing to ask. The edits stay in the old release folder. Off by default. |
+| Shared paths | Files and folders every release shares | One path per line, relative to the repository, e.g. `db` or `data/uploads`. Everything the app writes at runtime belongs here, see below. |
+| Health check | Health URL | Optional `http(s)` address that has to answer with 2xx within 30 seconds after a deploy, e.g. `http://127.0.0.1:3000/health`. |
 | Setup scripts | Pre-setup script | Shell script that runs in `DEPLOY_BASE_DIR` before cloning. Use it to check requirements or install OS packages. |
-| Setup scripts | Post-setup script | Shell script that runs in the cloned repo directory after the build. Use it for migrations, file permission fixes, etc. |
+| Setup scripts | Post-setup script | Shell script that runs in the new release after the build. Use it for migrations, file permission fixes, etc. |
 | How PM2 runs it | Interpreter | Node.js interpreter path. Leave as `node` for the system default. |
 | How PM2 runs it | Exec mode | `fork` (single process) or `cluster` (multiple workers). |
 | How PM2 runs it | Instances | Number of cluster workers. Set `-1` to use all CPU cores. |
@@ -552,25 +557,42 @@ Two further groups cover crash recovery (auto-restart, memory limits, scheduled 
 
 A process that PM2-Hawkeye deployed is marked as such in two places: a git icon and the live version next to its name in the sidebar, and a chip in its header showing the repository and branch it came from. Such a process gets a **Deploy** tab, and the chip opens it.
 
-The version is the `version` field of the app's `package.json`, or the short commit SHA when there is none. PM2-Hawkeye records every successful deploy with its commit, version, and who started it: **Manual** (from the dashboard), **Auto** (the branch watcher), or **MCP** (an AI agent). The Metrics tab marks each deploy on the CPU chart as a dashed line labelled with its version, and shows the last three on a timeline. Deploys older than the metrics retention are purged, except the last three of each deployment. Apps deployed by an older version of PM2-Hawkeye get their live version read from disk on the first start after the update; that entry reads **Earlier**, since nobody knows who started it.
+The version is the `version` field of the app's `package.json`, or the short commit SHA when there is none. PM2-Hawkeye records every successful deploy with its commit, version, and who started it: **Manual** (from the dashboard), **Auto** (the branch watcher), **MCP** (an AI agent), or **Rollback** (an earlier release put live again). The Metrics tab marks each deploy on the CPU chart as a dashed line labelled with its version, and shows the last three on a timeline. Deploys older than the metrics retention are purged, except the last three of each deployment. Apps deployed by an older version of PM2-Hawkeye get their live version read from disk on the first start after the update; that entry reads **Earlier**, since nobody knows who started it.
 
-The Deploy tab shows the saved configuration (repository, branch, folder on the server, last successful deploy), the steps a redeploy runs, the auto-deploy state, and the names of the configured environment variables (never their values). From there:
+The Deploy tab shows the saved configuration (repository, branch, folder on the server, shared paths, health check, last successful deploy), the release folders on disk, the steps a redeploy runs, the auto-deploy state, and the names of the configured environment variables (never their values). From there:
 
-- **Redeploy now** runs the saved configuration straight away, after a one-click confirmation and without opening a form. It fetches the configured branch from the configured repository (`git fetch` plus `git checkout -B`), then reinstalls, rebuilds, and restarts the PM2 process. Commits made inside the deploy directory are dropped; untracked files such as a `.env` are kept.
+- **Redeploy now** runs the saved configuration straight away, after a one-click confirmation and without opening a form. It clones the configured branch into a new release folder, installs, builds, switches the app over and restarts the PM2 process. The running app is not touched before that switch.
+- **Roll back** next to an earlier release in the **Releases** card puts that release live again and restarts the app.
 - **Edit configuration** opens the deploy form pre-filled. **Save** only stores the configuration without touching the running process; **Save and redeploy** stores it and redeploys at once. Changing the repository URL or the branch therefore takes effect on the next redeploy.
 
-While a deploy runs, the Deploy tab shows its progress: each step with its state, and the live output of every command. The run stays on screen once it has finished, successful or not, until you dismiss it; a failed run offers **Try again** and a shortcut to the configuration. If the deploy directory has uncommitted changes to tracked files, the redeploy pauses there and asks whether to discard them or cancel; turn on **Discard local changes without asking** under **Local changes on redeploy** to skip that question for this deployment. Progress is kept in the browser only, so after a page reload a running deploy shows its new output but not what came before.
+While a deploy runs, the Deploy tab shows its progress: each step with its state, and the live output of every command. The run stays on screen once it has finished, successful or not, until you dismiss it; a failed run offers **Try again** and a shortcut to the configuration. If the running release has uncommitted changes to tracked files, the redeploy pauses there and asks whether to leave them behind or cancel; turn on **Discard local changes without asking** under **Local changes on redeploy** to skip that question for this deployment. A second question comes up when the running release has files the new one would not have, see below. Progress is kept in the browser only, so after a page reload a running deploy shows its new output but not what came before.
+
+### Releases, shared paths and rollback
+
+Every deploy builds a folder of its own under `DEPLOY_BASE_DIR/.releases/<app-name>/`, named after the build time (UTC) and the short commit, e.g. `20261211-171500-69bc5c5`. The app folder `DEPLOY_BASE_DIR/<app-name>` is a symlink to the live release, and PM2 runs the app from that path. Install, build and the post-setup script all run in the new folder while the old release keeps serving; only once they went through is the link switched (atomically) and the app restarted. The three newest releases are kept, the live one always.
+
+After the restart PM2-Hawkeye watches the app for 30 seconds. It fails the check when the process errors, stops, restarts, or disappears from PM2, and, with a **Health URL** set, when that URL never answers with 2xx in the window. A failed check switches the link back to the previous release, restarts it and deletes the failed release. The branch watcher does not try that commit again, see below.
+
+Because every release starts as a clean clone, files the app writes next to its code would stay behind in the old release. List them under **Shared paths**: each one lives once in `DEPLOY_BASE_DIR/.shared/<app-name>/` and every release gets a symlink to it. A SQLite folder, uploads, a hand-made `.env` are typical candidates. When a path is shared for the first time, the next deploy moves it out of the running release into the shared folder and leaves a link behind, so the running app keeps its data. `node_modules` cannot be shared; each release copies it from the running one and the install only adds what changed.
+
+As a safety net, every deploy compares the running release with the new one before the switch. Untracked or git-ignored files that only the running release has (and that are no shared path, `node_modules` excepted) make a manual deploy ask whether to leave them behind or cancel. An auto-deploy stops instead, with the list of files in its error, and the app keeps running as it is.
+
+Apps deployed by an older version of PM2-Hawkeye still have a plain folder at `DEPLOY_BASE_DIR/<app-name>`. The first deploy after the update moves that folder into `.releases` (it stays available to roll back to) and puts the link in its place. Add the app's data folders to **Shared paths** before that deploy.
+
+**Roll back** in the Releases card (or the `rollback_deployment` MCP tool) switches the link to an earlier release, restarts the app and runs the same health check. If that release is not healthy either, the one that was live goes back. Until the branch gets a new commit, the branch watcher leaves the rolled-back commit alone.
+
+Deleting a process together with its deployment removes the link, all its releases and its shared paths.
 
 Deployments without a PM2 process are listed under **Not running** in the sidebar, tagged **Deploy failed** (the first deploy never finished), **Deploying**, or **Not in PM2** (it ran before, but the process was deleted from PM2). Selecting one opens its own page with **Deploy again**, **Edit configuration**, and **Delete deployment**.
 
 ### Auto-deploy on new commits
 
-Every deployment can watch its own branch. Enable **Auto-deploy** in the deploy form and pick a poll interval; PM2-Hawkeye then runs `git ls-remote` against the repository on that interval and compares the branch head with the commit checked out on disk. When the branch has moved ahead, it runs exactly the same sequence as a manual redeploy: fetch and checkout, install, build, post-setup script, PM2 restart. Progress streams over the same WebSocket, so an auto-deploy is visible live if you happen to have the app open.
+Every deployment can watch its own branch. Enable **Auto-deploy** in the deploy form and pick a poll interval; PM2-Hawkeye then runs `git ls-remote` against the repository on that interval and compares the branch head with the commit checked out on disk. When the branch has moved ahead, it runs exactly the same sequence as a manual redeploy: clone into a new release, install, build, post-setup script, switch, PM2 restart, health check. Progress streams over the same WebSocket, so an auto-deploy is visible live if you happen to have the app open.
 
 Three details worth knowing:
 
-- **Local changes are discarded.** A manual redeploy asks before throwing away uncommitted tracked changes in the deploy directory. An auto-deploy has nobody to ask, so it runs `git reset --hard` and continues. Do not edit deployed files in place on a watched deployment.
-- **Failed deploys are retried.** A commit counts as deployed only once its deploy went through. When an auto-deploy fails (a network hiccup during the fetch, a registry outage during install), PM2-Hawkeye tries the same commit again after one poll interval, then after two, four and so on, never waiting longer than an hour. It stops once the deploy works, a newer commit arrives, or a manual deploy succeeds. The error stays on the Deploy tab until then. The retry count lives in memory, so a restart of PM2-Hawkeye starts it over.
+- **Local changes are left behind.** A manual redeploy asks before it goes on without uncommitted tracked changes of the running release. An auto-deploy has nobody to ask, so it goes on with the clean clone. Do not edit deployed files in place on a watched deployment. Files only the running release has stop an auto-deploy instead, see above.
+- **Failed deploys are retried, broken ones are not.** A commit counts as deployed only once its deploy went through. When an auto-deploy fails (a network hiccup during the clone, a registry outage during install), PM2-Hawkeye tries the same commit again after one poll interval, then after two, four and so on, never waiting longer than an hour. It stops once the deploy works, a newer commit arrives, or a manual deploy succeeds. The error stays on the Deploy tab until then. The retry count lives in memory, so a restart of PM2-Hawkeye starts it over. A commit that failed the health check, or would have left files behind, is not retried at all: another try would only fail the same way. Push a fix or deploy by hand.
 - **Results are notified.** If a webhook or ntfy reporter is enabled under **Settings - Alerting**, each auto-deploy sends a notification with its outcome. Retries of a failed commit stay quiet until one of them succeeds. Unlike log alerts, this ignores the log-level threshold, the throttle window, and the per-process alerts toggle.
 
 The **Manage** tab shows the current state under the repository URL: the interval, when the branch was last checked, and the last error if a poll or an auto-deploy failed. Polling uses whatever git credentials the server already has (including `GIT_SSH_COMMAND` or a `core.sshCommand` pointing at a deploy key), with prompts disabled, so a private repository without a usable key fails fast and records the error instead of hanging.
@@ -583,7 +605,7 @@ Set `DEPLOY_BASE_DIR` in your `.env` to control where apps are cloned:
 DEPLOY_BASE_DIR=./apps
 ```
 
-The directory is created automatically on first deploy. Use an absolute path to place apps outside the project directory.
+The directory is created automatically on first deploy. Use an absolute path to place apps outside the project directory. Inside it, every app has its link `<app-name>`, its releases in `.releases/<app-name>/` and its shared paths in `.shared/<app-name>/`.
 
 ---
 
@@ -633,8 +655,8 @@ Read tools are on by default. Write and destructive tools are off until you turn
 | `get_logs` | read | Recent log lines, filterable by level. Stored history (paged) for monitored processes, the PM2 log files otherwise |
 | `get_metrics` | read | CPU, memory and application metric history of a monitored process |
 | `get_host_metrics` | read | Host CPU, RAM and disk, current and history |
-| `list_deployments` | read | Deployments with repo, branch, watch state, last run and recent deploys (commit, version, trigger). Environment variable values are never returned, only their names |
-| `get_deployment_status` | read | Status, stage, output tail and open question of the latest deploy run |
+| `list_deployments` | read | Deployments with repo, branch, shared paths, health URL, watch state, last run, recent deploys (commit, version, trigger) and release folders. Environment variable values are never returned, only their names |
+| `get_deployment_status` | read | Kind, status, stage, output tail and open question of the latest deploy or rollback run |
 | `list_actions` | read | Custom actions a process registered |
 | `get_log_level` | read | Current log level of a process that supports it |
 | `restart_process`, `stop_process`, `start_process` | write | PM2 lifecycle |
@@ -643,8 +665,9 @@ Read tools are on by default. Write and destructive tools are off until you turn
 | `trigger_action` | write | Run a custom action |
 | `create_deployment` | write | Clone, install, build and start a new app (runs code) |
 | `update_deployment` | write | Change fields of a deployment; env vars are merged, not replaced |
-| `redeploy` | write | Fetch, install, build and restart (runs code). `discardLocalChanges` skips the local-changes question |
-| `confirm_deployment` | write | Answer the local-changes question of a running deploy |
+| `redeploy` | write | Build a new release, switch to it and restart, with health check and rollback (runs code). `discardLocalChanges` skips the local-changes question |
+| `rollback_deployment` | write | Put an earlier release live again, with the same health check |
+| `confirm_deployment` | write | Answer the question of a running deploy (local changes, or files that would be left behind) |
 | `delete_process` | destructive | Remove a process, optionally with its deployment and directory |
 | `delete_deployment` | destructive | Delete a deployment record |
 

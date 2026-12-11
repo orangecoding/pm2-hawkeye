@@ -1,6 +1,6 @@
 {
   "name": "pm2-hawkeye",
-  "version": "7.5.0",
+  "version": "7.6.0",
   "description": "Modern web dashboard for PM2 processes, metrics, and log files",
   "type": "module",
   "main": "lib/transport/server.js",

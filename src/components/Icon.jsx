@@ -7,6 +7,7 @@ import { IconContext } from '@phosphor-icons/react';
 
 export {
   ArrowClockwise,
+  ArrowCounterClockwise,
   ArrowDown,
   CaretRight,
   Check,

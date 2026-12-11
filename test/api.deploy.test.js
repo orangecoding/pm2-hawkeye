@@ -14,7 +14,7 @@
 import { expect } from 'chai';
 import request from 'supertest';
 import { getDb } from '../lib/storage/db.js';
-import { setDeploying } from '../lib/storage/deploymentStorage.js';
+import { createDeployment, setDeploying } from '../lib/storage/deploymentStorage.js';
 import app from '../lib/transport/server.js';
 
 function cleanDb() {
@@ -113,6 +113,44 @@ describe('Deployment API', () => {
     expect(getRes.status).to.equal(200);
     expect(getRes.body.deployments).to.have.length(1);
     expect(getRes.body.deployments[0].pm2_name).to.equal('test-deploy-app');
+    expect(getRes.body.deployments[0].releases).to.be.an('array');
+  });
+
+  it('POST /api/deployments stores shared paths and the health URL', async () => {
+    const { cookie, csrfToken } = await getAuthSession();
+    const res = await request(app)
+      .post('/api/deployments')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', csrfToken)
+      .set('Content-Type', 'application/json')
+      .send({ ...validBody, sharedPaths: ['db/', ' data/uploads'], healthUrl: 'http://127.0.0.1:3000/health' });
+    expect(res.status).to.equal(202);
+
+    const getRes = await request(app).get('/api/deployments').set('Cookie', cookie);
+    expect(getRes.body.deployments[0].shared_paths).to.deep.equal(['db', 'data/uploads']);
+    expect(getRes.body.deployments[0].health_url).to.equal('http://127.0.0.1:3000/health');
+  });
+
+  it('POST /api/deployments returns 400 for a shared path outside the repository', async () => {
+    const { cookie, csrfToken } = await getAuthSession();
+    const res = await request(app)
+      .post('/api/deployments')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', csrfToken)
+      .set('Content-Type', 'application/json')
+      .send({ ...validBody, sharedPaths: ['../etc'] });
+    expect(res.status).to.equal(400);
+  });
+
+  it('POST /api/deployments returns 400 for a health URL that is not http(s)', async () => {
+    const { cookie, csrfToken } = await getAuthSession();
+    const res = await request(app)
+      .post('/api/deployments')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', csrfToken)
+      .set('Content-Type', 'application/json')
+      .send({ ...validBody, healthUrl: 'file:///etc/passwd' });
+    expect(res.status).to.equal(400);
   });
 
   it('POST /api/deployments returns 409 for a duplicate app name', async () => {
@@ -158,6 +196,54 @@ describe('Deployment API', () => {
       .set('Cookie', cookie)
       .set('X-CSRF-Token', csrfToken);
     expect(res.status).to.equal(400);
+  });
+
+  // ── Rollback ───────────────────────────────────────────────────────────────
+
+  it('POST /api/deployments/:id/rollback returns 404 for unknown ID', async () => {
+    const { cookie, csrfToken } = await getAuthSession();
+    const res = await request(app)
+      .post('/api/deployments/00000000-0000-0000-0000-000000000000/rollback')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', csrfToken);
+    expect(res.status).to.equal(404);
+  });
+
+  it('POST /api/deployments/:id/rollback returns 400 for a release name that is not one', async () => {
+    const { cookie, csrfToken } = await getAuthSession();
+    const { id } = createDeployment({
+      pm2Name: 'rollback-app',
+      repoUrl: 'https://github.com/owner/repo',
+      branch: 'master',
+      deployPath: '/tmp/apps/rollback-app',
+      startScript: 'index.js',
+      installCmd: 'skip',
+    });
+    const res = await request(app)
+      .post(`/api/deployments/${id}/rollback`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', csrfToken)
+      .set('Content-Type', 'application/json')
+      .send({ release: '../../etc' });
+    expect(res.status).to.equal(400);
+  });
+
+  it('POST /api/deployments/:id/rollback returns 409 while a deployment runs', async () => {
+    const { cookie, csrfToken } = await getAuthSession();
+    const { id } = createDeployment({
+      pm2Name: 'rollback-busy-app',
+      repoUrl: 'https://github.com/owner/repo',
+      branch: 'master',
+      deployPath: '/tmp/apps/rollback-busy-app',
+      startScript: 'index.js',
+      installCmd: 'skip',
+    });
+    setDeploying(id, true);
+    const res = await request(app)
+      .post(`/api/deployments/${id}/rollback`)
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', csrfToken);
+    expect(res.status).to.equal(409);
   });
 
   // ── Delete ─────────────────────────────────────────────────────────────────

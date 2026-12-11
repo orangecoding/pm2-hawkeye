@@ -1,0 +1,411 @@
+/*
+ * Copyright (c) 2026 by Christian Kellner.
+ * Licensed under Apache-2.0 with Commons Clause and Attribution/Naming Clause
+ */
+
+/**
+ * Release folders, shared paths, the health check after a deploy and the
+ * rollback. The deploy tests clone a real local git repository; PM2 is
+ * replaced by a fake that "runs" whatever the start script of the live
+ * release says: a script containing CRASH keeps restarting.
+ */
+
+import { strict as assert } from 'node:assert';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  isUnderSharedPath,
+  listReleases,
+  normalizeSharedPaths,
+  parseStatusEntries,
+  releaseName,
+  releasesDir,
+  sharedDir,
+} from '../lib/service/releases.js';
+import { checkHealth, healthBaseline, normalizeHealthUrl } from '../lib/service/healthCheck.js';
+import { getDeployRun, resolveConfirmation, runDeploy, runRollback } from '../lib/service/deployRunner.js';
+import {
+  createDeployment,
+  deleteDeployment,
+  getAllDeployments,
+  getDeploymentById,
+} from '../lib/storage/deploymentStorage.js';
+
+function git(cwd, ...args) {
+  return execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
+/**
+ * A stand-in for PM2 with one process per name. A start bumps the pid; a
+ * process whose start script contains CRASH restarts on every look, the way
+ * PM2 restarts an app that keeps dying.
+ */
+function fakePm2() {
+  const processes = new Map();
+  const crashing = new Set();
+  let pid = 100;
+  return {
+    processes,
+    startProcess: async (options) => {
+      const script = path.resolve(options.cwd, options.script);
+      if (fs.readFileSync(script, 'utf8').includes('CRASH')) crashing.add(options.name);
+      else crashing.delete(options.name);
+      const before = processes.get(options.name);
+      pid += 1;
+      processes.set(options.name, {
+        name: options.name,
+        pid,
+        pm_id: 0,
+        pm2_env: {
+          status: 'online',
+          pm_exec_path: script,
+          pm_cwd: options.cwd,
+          pm_uptime: pid,
+          restart_time: before ? before.pm2_env.restart_time : 0,
+          args: [],
+          node_args: [],
+        },
+      });
+    },
+    loadProcessList: async () => {
+      for (const name of crashing) processes.get(name).pm2_env.restart_time += 1;
+      return structuredClone([...processes.values()]);
+    },
+  };
+}
+
+describe('releases', () => {
+  describe('normalizeSharedPaths', () => {
+    it('trims, normalizes and drops duplicates', () => {
+      assert.deepEqual(normalizeSharedPaths([' db/ ', 'data/./uploads', 'db']), {
+        ok: true,
+        paths: ['db', 'data/uploads'],
+      });
+      assert.deepEqual(normalizeSharedPaths(undefined), { ok: true, paths: [] });
+    });
+
+    it('rejects paths that leave the repository or overlap', () => {
+      for (const bad of [['/etc'], ['..'], ['a/../../b'], ['.git'], ['node_modules'], ['a/node_modules'], ['.']]) {
+        assert.equal(normalizeSharedPaths(bad).ok, false, JSON.stringify(bad));
+      }
+      assert.equal(normalizeSharedPaths(['data', 'data/uploads']).ok, false);
+      assert.equal(normalizeSharedPaths('db').ok, false);
+    });
+  });
+
+  it('names a release by its UTC build time and short commit', () => {
+    const date = new Date(Date.UTC(2026, 11, 11, 7, 5, 9));
+    assert.equal(releaseName(date, 'abcdef1234567'), '20261211-070509-abcdef1');
+    assert.equal(releaseName(date, null), '20261211-070509-unknown');
+  });
+
+  it('tells which status entries fall under a shared path', () => {
+    assert.equal(isUnderSharedPath('db', ['db']), true);
+    assert.equal(isUnderSharedPath('db/data.sqlite', ['db']), true);
+    assert.equal(isUnderSharedPath('dbx', ['db']), false);
+    assert.deepEqual(parseStatusEntries('?? new.txt\0R  b.js\0a.js\0!! .env\0'), [
+      { status: '??', path: 'new.txt' },
+      { status: 'R ', path: 'b.js' },
+      { status: '!!', path: '.env' },
+    ]);
+  });
+});
+
+describe('healthCheck', () => {
+  const quick = { sleep: async () => {}, windowMs: 3, pollMs: 1 };
+  const up = (restartTime = 0, status = 'online') => [
+    { name: 'app', pm_id: 0, pm2_env: { status, restart_time: restartTime } },
+  ];
+
+  it('passes an app that stays up', async () => {
+    const result = await checkHealth({
+      name: 'app',
+      baseline: healthBaseline(up(), 'app'),
+      loadProcessList: async () => up(),
+      ...quick,
+    });
+    assert.deepEqual(result, { ok: true });
+  });
+
+  it('fails an app that restarts, errors or is gone', async () => {
+    const baseline = healthBaseline(up(2), 'app');
+    const restarted = await checkHealth({ name: 'app', baseline, loadProcessList: async () => up(3), ...quick });
+    assert.deepEqual(restarted, { ok: false, reason: 'app restarted 1 time after the start' });
+    const errored = await checkHealth({
+      name: 'app',
+      baseline,
+      loadProcessList: async () => up(2, 'errored'),
+      ...quick,
+    });
+    assert.equal(errored.reason, 'app is errored');
+    const gone = await checkHealth({ name: 'app', baseline, loadProcessList: async () => [], ...quick });
+    assert.equal(gone.reason, 'app is gone from PM2');
+  });
+
+  it('needs one 2xx answer from the health URL', async () => {
+    const baseline = healthBaseline(up(), 'app');
+    let calls = 0;
+    const ok = await checkHealth({
+      name: 'app',
+      healthUrl: 'http://127.0.0.1:1/health',
+      baseline,
+      loadProcessList: async () => up(),
+      fetchImpl: async () => ({ status: ++calls < 2 ? 503 : 200 }),
+      ...quick,
+      windowMs: 1000,
+    });
+    assert.deepEqual(ok, { ok: true });
+
+    const down = await checkHealth({
+      name: 'app',
+      healthUrl: 'http://127.0.0.1:1/health',
+      baseline,
+      loadProcessList: async () => up(),
+      fetchImpl: async () => ({ status: 500 }),
+      ...quick,
+    });
+    assert.equal(down.reason, 'http://127.0.0.1:1/health did not answer with 2xx (answered 500)');
+  });
+
+  it('accepts only http(s) health URLs', () => {
+    assert.deepEqual(normalizeHealthUrl(''), { ok: true, url: null });
+    assert.deepEqual(normalizeHealthUrl(' http://127.0.0.1:3000/health '), {
+      ok: true,
+      url: 'http://127.0.0.1:3000/health',
+    });
+    assert.equal(normalizeHealthUrl('file:///etc/passwd').ok, false);
+  });
+});
+
+describe('deploying into releases', function () {
+  // Every deploy clones a repository.
+  this.timeout(30_000);
+
+  let dir;
+  let remote;
+  let work;
+  let deployPath;
+  let deploymentId;
+  let pm2;
+  let clock;
+
+  /** Commit a new start script to the remote branch. */
+  function pushIndex(content) {
+    fs.writeFileSync(path.join(work, 'index.js'), content);
+    git(work, 'add', 'index.js');
+    git(work, 'commit', '-q', '-m', content);
+    git(work, 'push', '-q', remote, 'HEAD:refs/heads/main');
+    return git(work, 'rev-parse', 'HEAD');
+  }
+
+  function create(overrides = {}) {
+    deploymentId = createDeployment({
+      pm2Name: 'release-app',
+      repoUrl: remote,
+      branch: 'main',
+      deployPath,
+      startScript: 'index.js',
+      installCmd: 'skip',
+      ...overrides,
+    }).id;
+    return getDeploymentById(deploymentId);
+  }
+
+  function ops() {
+    return {
+      startProcess: pm2.startProcess,
+      loadProcessList: pm2.loadProcessList,
+      // Every look at the clock moves it a second on, so release names differ
+      // and the health window ends after a few polls without real waiting.
+      now: () => (clock += 1000),
+      sleep: async () => {},
+      healthWindowMs: 3000,
+      healthPollMs: 1000,
+    };
+  }
+
+  const deploy = (opts = {}) => runDeploy(getDeploymentById(deploymentId), { isRedeploy: true, ops: ops(), ...opts });
+
+  const live = () => path.basename(fs.realpathSync(deployPath));
+
+  /** The record with its deploy history, newest first. */
+  const withHistory = () => getAllDeployments().find((d) => d.id === deploymentId);
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-releases-'));
+    remote = path.join(dir, 'remote.git');
+    work = path.join(dir, 'work');
+    deployPath = path.join(dir, 'apps', 'release-app');
+    fs.mkdirSync(path.dirname(deployPath));
+    execFileSync('git', ['init', '-q', '--bare', remote]);
+    execFileSync('git', ['init', '-q', work]);
+    pm2 = fakePm2();
+    clock = Date.UTC(2026, 11, 1, 12, 0, 0);
+  });
+
+  afterEach(() => {
+    if (deploymentId) deleteDeployment(deploymentId);
+    deploymentId = null;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('builds a release folder and points the app path at it', async () => {
+    const commit = pushIndex('// one');
+    create();
+
+    const result = await deploy({ isRedeploy: false });
+
+    assert.deepEqual(result, { ok: true });
+    assert.ok(fs.lstatSync(deployPath).isSymbolicLink());
+    const releases = await listReleases(deployPath);
+    assert.equal(releases.length, 1);
+    assert.equal(releases[0].active, true);
+    assert.equal(releases[0].commit, commit.slice(0, 7));
+    assert.equal(pm2.processes.get('release-app').pm2_env.pm_cwd, deployPath);
+    const record = withHistory();
+    assert.equal(record.deploys[0].commit_sha, commit);
+    assert.ok(record.last_deployed_at);
+  });
+
+  it('turns a plain app folder into a release and moves its data to a shared path', async () => {
+    pushIndex('// one');
+    execFileSync('git', ['clone', '-q', remote, deployPath]);
+    fs.mkdirSync(path.join(deployPath, 'db'));
+    fs.writeFileSync(path.join(deployPath, 'db', 'data.sqlite'), 'rows');
+    pushIndex('// two');
+    create({ sharedPaths: ['db'] });
+
+    const result = await deploy();
+
+    assert.deepEqual(result, { ok: true });
+    const shared = path.join(sharedDir(deployPath), 'db');
+    assert.equal(fs.readFileSync(path.join(shared, 'data.sqlite'), 'utf8'), 'rows');
+    assert.equal(fs.readFileSync(path.join(deployPath, 'db', 'data.sqlite'), 'utf8'), 'rows');
+    assert.ok(fs.lstatSync(path.join(deployPath, 'db')).isSymbolicLink());
+    const releases = await listReleases(deployPath);
+    assert.equal(releases.length, 2, 'the old folder stays as a release to roll back to');
+    assert.equal(releases[0].active, true);
+    assert.ok(fs.lstatSync(path.join(releasesDir(deployPath), releases[1].name, 'db')).isSymbolicLink());
+  });
+
+  it('stops an unattended deploy that would leave files of the running release behind', async () => {
+    pushIndex('// one');
+    create();
+    await deploy({ isRedeploy: false });
+    const before = live();
+    fs.writeFileSync(path.join(deployPath, 'data.sqlite'), 'rows');
+    pushIndex('// two');
+
+    const result = await deploy({ autoConfirm: true });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.permanent, true);
+    assert.match(result.error, /Files of the running release would be lost: data\.sqlite\. Add them to Shared paths/);
+    assert.equal(live(), before);
+    assert.equal(fs.readFileSync(path.join(deployPath, 'data.sqlite'), 'utf8'), 'rows');
+    assert.equal((await listReleases(deployPath)).length, 1, 'the unused release is removed');
+    assert.deepEqual(
+      fs.readdirSync(releasesDir(deployPath)).filter((name) => name.startsWith('.building')),
+      [],
+    );
+  });
+
+  it('asks before leaving files behind on a deploy started by hand', async () => {
+    pushIndex('// one');
+    create();
+    await deploy({ isRedeploy: false });
+    fs.writeFileSync(path.join(deployPath, 'notes.txt'), 'scratch');
+    pushIndex('// two');
+
+    const running = deploy();
+    for (let i = 0; i < 200 && getDeployRun(deploymentId)?.status !== 'confirm'; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    const run = getDeployRun(deploymentId);
+    assert.equal(run.stage, 'start');
+    assert.equal(run.pendingChanges, 'notes.txt');
+    assert.equal(resolveConfirmation(deploymentId, true), true);
+
+    assert.deepEqual(await running, { ok: true });
+    assert.equal(fs.existsSync(path.join(deployPath, 'notes.txt')), false);
+  });
+
+  it('rolls back to the previous release when the new one fails the health check', async () => {
+    pushIndex('// one');
+    create();
+    await deploy({ isRedeploy: false });
+    const good = live();
+    pushIndex('CRASH');
+
+    const result = await deploy();
+
+    assert.equal(result.ok, false);
+    assert.equal(result.permanent, true);
+    assert.match(result.error, /^Health check failed: release-app restarted \d+ times? after the start\./);
+    assert.match(result.error, new RegExp(`Rolled back to release ${good}\\.$`));
+    assert.equal(live(), good);
+    assert.equal((await listReleases(deployPath)).length, 1, 'the failed release is removed');
+    assert.equal(fs.readFileSync(pm2.processes.get('release-app').pm2_env.pm_exec_path, 'utf8'), '// one');
+  });
+
+  it('keeps the three newest releases', async () => {
+    pushIndex('// one');
+    create();
+    await deploy({ isRedeploy: false });
+    for (const content of ['// two', '// three', '// four']) {
+      pushIndex(content);
+      assert.deepEqual(await deploy(), { ok: true });
+    }
+    const releases = await listReleases(deployPath);
+    assert.equal(releases.length, 3);
+    assert.equal(releases[0].active, true);
+    assert.equal(fs.readFileSync(path.join(deployPath, 'index.js'), 'utf8'), '// four');
+  });
+
+  it('rolls back to the release before the live one and keeps the watcher off the commit it left', async () => {
+    const first = pushIndex('// one');
+    create();
+    await deploy({ isRedeploy: false });
+    const second = pushIndex('// two');
+    await deploy();
+
+    const result = await runRollback(getDeploymentById(deploymentId), { ops: ops() });
+
+    assert.deepEqual(result, { ok: true });
+    assert.equal(fs.readFileSync(path.join(deployPath, 'index.js'), 'utf8'), '// one');
+    const record = withHistory();
+    assert.equal(record.deploys[0].triggered_by, 'rollback');
+    assert.equal(record.deploys[0].commit_sha, first);
+    assert.equal(record.watch_last_commit, second);
+    assert.equal(getDeployRun(deploymentId).kind, 'rollback');
+  });
+
+  it('switches back when the release it rolls back to is not healthy', async () => {
+    pushIndex('CRASH');
+    create();
+    // The first release crashes, but with nothing to go back to it stays.
+    assert.equal((await deploy({ isRedeploy: false })).ok, false);
+    pushIndex('// two');
+    assert.deepEqual(await deploy(), { ok: true });
+    const good = live();
+
+    const result = await runRollback(getDeploymentById(deploymentId), { ops: ops() });
+
+    assert.equal(result.ok, false);
+    assert.match(result.error, new RegExp(`Switched back to release ${good}\\.$`));
+    assert.equal(live(), good);
+  });
+
+  it('refuses a rollback without an earlier release', async () => {
+    pushIndex('// one');
+    create();
+    await deploy({ isRedeploy: false });
+    const result = await runRollback(getDeploymentById(deploymentId), { ops: ops() });
+    assert.deepEqual(result, { ok: false, error: 'There is no earlier release to roll back to.' });
+  });
+});

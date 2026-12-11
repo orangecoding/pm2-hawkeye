@@ -122,6 +122,7 @@ const TRIGGERS = {
   watcher: { label: 'Auto', title: 'Deployed by the branch watcher after a new commit' },
   manual: { label: 'Manual', title: 'Deployed by hand from Hawkeye' },
   mcp: { label: 'MCP', title: 'Deployed by an MCP client' },
+  rollback: { label: 'Rollback', title: 'An earlier release was put live again' },
 };
 
 /**
@@ -165,20 +166,53 @@ export function scriptHeadline(script) {
 }
 
 /** Every stage the deploy runner reports, in the order it runs them. */
-export const DEPLOY_STAGES = ['pre_setup', 'clone', 'install', 'build', 'post_setup', 'start'];
+export const DEPLOY_STAGES = ['pre_setup', 'clone', 'install', 'build', 'post_setup', 'start', 'health'];
+
+/** Seconds a freshly started app is watched, see lib/service/healthCheck.js. */
+export const HEALTH_WINDOW_SECONDS = 30;
 
 /**
- * The six steps a deploy of this configuration runs, in order, including the
- * ones it skips. Mirrors `runDeploy` in lib/service/deployRunner.js.
+ * Folder a new release of a deployment is cloned into, as shown to the user:
+ * next to the app folder, under .releases (see lib/service/releases.js).
+ *
+ * @param {string} [deployPath]
+ * @returns {string}
+ */
+export function releaseFolderLabel(deployPath) {
+  if (!deployPath) return '';
+  return deployPath.replace(/\/([^/]+)$/, '/.releases/$1/<time>-<commit>');
+}
+
+/**
+ * The health check step of a deploy or rollback.
+ *
+ * @param {{ health_url?: string|null }} deployment
+ * @returns {{ stage: string, title: string, skipped: boolean, code: string, command: string }}
+ */
+function healthStep(deployment) {
+  const url = deployment.health_url ? deployment.health_url.trim() : '';
+  return {
+    stage: 'health',
+    title: 'Health check',
+    skipped: false,
+    code: url ? `GET ${url}` : '',
+    command: url ? `${HEALTH_WINDOW_SECONDS} s, GET ${url}` : `${HEALTH_WINDOW_SECONDS} s without a crash`,
+  };
+}
+
+/**
+ * The seven steps a deploy of this configuration runs, in order, including
+ * the ones it skips. Mirrors `runDeploy` in lib/service/deployRunner.js.
  *
  * @param {{
  *   repo_url?: string, branch?: string, deploy_path?: string, start_script?: string,
- *   install_cmd?: string|null, build_cmd?: string|null,
+ *   install_cmd?: string|null, build_cmd?: string|null, health_url?: string|null,
  *   pre_setup_script?: string|null, post_setup_script?: string|null, pm2_options?: object,
  * }} deployment - A deployment record, or the live form state in the same shape.
- * @param {{ firstDeploy: boolean, startsProcess?: boolean }} opts - A first
- *   deploy clones, a redeploy fetches. `startsProcess` says PM2 has no process
- *   to restart, so the last step starts one; it defaults to `firstDeploy`.
+ * @param {{ firstDeploy: boolean, startsProcess?: boolean }} opts - Every
+ *   deploy clones into a new release folder. `startsProcess` says PM2 has no
+ *   process to restart, so the start step starts one; it defaults to
+ *   `firstDeploy`.
  * @returns {{ stage: string, title: string, skipped: boolean, code: string, command: string }[]}
  *   `code` is the full command block, `command` a one-line label of it.
  */
@@ -191,21 +225,13 @@ export function planDeploy(deployment, { firstDeploy, startsProcess = firstDeplo
   const start = deployment.start_script || 'index.js';
   return [
     { stage: 'pre_setup', title: 'Pre-setup script', skipped: !pre, code: pre, command: scriptHeadline(pre) },
-    firstDeploy
-      ? {
-          stage: 'clone',
-          title: 'Clone the repository',
-          skipped: false,
-          code: `git clone --branch ${branch} --depth 1 ${deployment.repo_url || '<repository>'} ${deployment.deploy_path || ''}`.trim(),
-          command: `git clone, branch ${branch}`,
-        }
-      : {
-          stage: 'clone',
-          title: 'Update the code',
-          skipped: false,
-          code: `git fetch --depth 1 origin ${branch}\ngit checkout -B ${branch} FETCH_HEAD`,
-          command: `git fetch, checkout ${branch}`,
-        },
+    {
+      stage: 'clone',
+      title: firstDeploy ? 'Clone the repository' : 'Clone into a new release',
+      skipped: false,
+      code: `git clone --branch ${branch} --depth 1 ${deployment.repo_url || '<repository>'} ${releaseFolderLabel(deployment.deploy_path)}`.trim(),
+      command: `git clone, branch ${branch}`,
+    },
     {
       stage: 'install',
       title: 'Install dependencies',
@@ -217,17 +243,40 @@ export function planDeploy(deployment, { firstDeploy, startsProcess = firstDeplo
     { stage: 'post_setup', title: 'Post-setup script', skipped: !post, code: post, command: scriptHeadline(post) },
     {
       stage: 'start',
-      title: startsProcess ? 'Start in PM2' : 'Restart in PM2',
+      title: startsProcess ? 'Start in PM2' : 'Switch and restart in PM2',
       skipped: false,
       code: start,
       command: start,
     },
+    healthStep(deployment),
+  ];
+}
+
+/**
+ * The steps of a rollback to an earlier release. Mirrors `runRollback` in
+ * lib/service/deployRunner.js.
+ *
+ * @param {{ health_url?: string|null }} deployment
+ * @param {string} [release] - Name of the release it goes back to.
+ * @returns {{ stage: string, title: string, skipped: boolean, code: string, command: string }[]}
+ */
+export function planRollback(deployment, release) {
+  return [
+    {
+      stage: 'rollback',
+      title: 'Switch to the earlier release',
+      skipped: false,
+      code: release ?? '',
+      command: release ?? 'The release before the live one',
+    },
+    { stage: 'start', title: 'Restart in PM2', skipped: false, code: '', command: deployment.start_script ?? '' },
+    healthStep(deployment),
   ];
 }
 
 /** Lines the deploy runner prints itself, as opposed to git or npm output. */
 const STEP_ANNOUNCEMENT =
-  /^(Running |Fetching |Cloning |Restarting PM2 process |Starting PM2 process |Local changes |Discarding local changes)/;
+  /^(Running |Cloning |Linking |Copying |Switching |Restarting PM2 process |Starting PM2 process |Checking |Watching |Rolling back |Local changes |Leaving them behind)/;
 
 /**
  * Colour class of one output line in the deploy run panel.
@@ -238,7 +287,7 @@ const STEP_ANNOUNCEMENT =
 export function outputTone(entry) {
   if (entry.stage === 'error' || entry.status === 'error') return 'error';
   if (entry.stage === 'done') return 'success';
-  if (/^Local changes detected/.test(entry.line)) return 'confirm';
+  if (/^(Local changes detected|Files of the running release)/.test(entry.line)) return 'confirm';
   return STEP_ANNOUNCEMENT.test(entry.line) ? 'default' : 'detail';
 }
 
@@ -307,10 +356,12 @@ export const RUN_LIMITS = { deployments: 5, events: 500 };
  * @param {number} now
  * @param {boolean|undefined} firstDeploy
  * @param {boolean|undefined} [startsProcess]
+ * @param {'deploy'|'rollback'} [kind]
  * @returns {object}
  */
-function emptyRun(now, firstDeploy, startsProcess) {
+function emptyRun(now, firstDeploy, startsProcess, kind = 'deploy') {
   return {
+    kind,
     lines: [],
     stage: null,
     status: 'running',
@@ -348,14 +399,19 @@ function putRun(runs, deploymentId, run) {
  *
  * @param {Record<string, object>} runs - deploymentId → run.
  * @param {string} deploymentId
- * @param {{ firstDeploy?: boolean, startsProcess?: boolean, now?: number }} [opts] -
+ * @param {{ firstDeploy?: boolean, startsProcess?: boolean, kind?: 'deploy'|'rollback', release?: string, now?: number }} [opts] -
  *   `firstDeploy`, and `startsProcess` (PM2 has no process for it yet), are
  *   decided when the run starts, so the labels stay right after the
  *   deployment record and the process list change at the end of the run.
+ *   `kind` is `rollback` for a switch back to `release`.
  * @returns {Record<string, object>}
  */
-export function startRun(runs, deploymentId, { firstDeploy, startsProcess, now = Date.now() } = {}) {
-  return putRun(runs, deploymentId, emptyRun(now, firstDeploy, startsProcess));
+export function startRun(
+  runs,
+  deploymentId,
+  { firstDeploy, startsProcess, kind = 'deploy', release, now = Date.now() } = {},
+) {
+  return putRun(runs, deploymentId, { ...emptyRun(now, firstDeploy, startsProcess, kind), release });
 }
 
 /**
@@ -373,7 +429,12 @@ export function startRun(runs, deploymentId, { firstDeploy, startsProcess, now =
  */
 export function recordDeployEvent(runs, event, now = Date.now()) {
   const existing = runs[event.deploymentId];
-  const run = existing && !existing.finishedAt ? existing : emptyRun(now, undefined);
+  // A run that starts with the switch to another release is a rollback, for
+  // example one started by an MCP client.
+  const run =
+    existing && !existing.finishedAt
+      ? existing
+      : emptyRun(now, undefined, undefined, event.stage === 'rollback' ? 'rollback' : 'deploy');
   const finished = event.stage === 'done' || event.stage === 'error';
   return putRun(runs, event.deploymentId, {
     ...run,
@@ -384,27 +445,25 @@ export function recordDeployEvent(runs, event, now = Date.now()) {
     ),
     stage: event.stage,
     status: event.status,
-    // A paused deployment waits for the user to approve discarding local
-    // changes; any later event clears the question.
+    // A paused deployment waits for the user: at stage clone to discard local
+    // changes, at stage start to leave files of the running release behind.
+    // Any later event clears the question.
     confirmChanges: event.status === 'confirm' ? event.line : null,
+    confirmStage: event.status === 'confirm' ? event.stage : null,
     finishedAt: finished ? now : null,
     dismissed: false,
   });
 }
 
 /**
- * Whether a run clones (a first deploy, or a redeploy whose folder has no git
- * repository) rather than fetching. The events tell for sure once the clone
- * step has started; before that the flag recorded at the start, or the
- * deployment record, decides.
+ * Whether a run is the first deploy of a deployment. The flag recorded when
+ * the run started decides, otherwise the deployment record.
  *
  * @param {object} deployment
  * @param {object | undefined} run
  * @returns {boolean}
  */
 export function isFirstDeploy(deployment, run) {
-  const cloneLine = run?.lines.find((l) => l.stage === 'clone' && /^(Cloning |Fetching |Local changes )/.test(l.line));
-  if (cloneLine) return cloneLine.line.startsWith('Cloning ');
   return run?.firstDeploy ?? deployment.last_deployed_at == null;
 }
 

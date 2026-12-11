@@ -17,7 +17,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseLsRemote, isDue, needsDeploy, retryDelayMs, checkDeployment } from '../lib/service/branchWatcher.js';
-import { createDeployment, deleteDeployment, getDeploymentById } from '../lib/storage/deploymentStorage.js';
+import {
+  createDeployment,
+  deleteDeployment,
+  getDeploymentById,
+  updateDeployment,
+} from '../lib/storage/deploymentStorage.js';
+import { deploymentToFields } from '../lib/service/deploymentOperations.js';
 
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
@@ -213,6 +219,30 @@ describe('branchWatcher', () => {
 
       await checkDeployment(getDeploymentById(deploymentId), Date.now() + 2 * MINUTE + 1_000);
       assert.equal(attempts(), 3);
+    });
+
+    it('does not retry a commit whose deploy failed for good', async () => {
+      // The app folder runs the first commit and holds data git does not know.
+      const deployed = path.join(dir, 'deployed');
+      git(dir, 'clone', '-q', path.join(dir, 'remote.git'), deployed);
+      fs.writeFileSync(path.join(deployed, 'data.sqlite'), 'rows');
+      const work = path.join(dir, 'work');
+      fs.writeFileSync(path.join(work, 'index.js'), '// two');
+      git(work, 'commit', '-qam', 'second');
+      git(work, 'push', '-q', path.join(dir, 'remote.git'), 'HEAD:refs/heads/main');
+      updateDeployment(deploymentId, {
+        ...deploymentToFields(getDeploymentById(deploymentId)),
+        preSetupScript: `echo attempt >> "${attemptsFile}"\n`,
+      });
+
+      await checkDeployment(getDeploymentById(deploymentId));
+      assert.equal(attempts(), 1);
+      const row = getDeploymentById(deploymentId);
+      assert.match(row.watch_last_error, /failed, no automatic retry: Files of the running release would be lost/);
+
+      await checkDeployment(getDeploymentById(deploymentId), Date.now() + 24 * 60 * MINUTE);
+      assert.equal(attempts(), 1);
+      assert.equal(fs.readFileSync(path.join(deployed, 'data.sqlite'), 'utf8'), 'rows');
     });
   });
 });

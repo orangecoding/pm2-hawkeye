@@ -15,6 +15,7 @@ import {
   deriveAppName,
   deriveRunState,
   isFirstDeploy,
+  planRollback,
   outputTone,
   planDeploy,
   pm2Summary,
@@ -197,7 +198,7 @@ describe('frontend view helpers', () => {
       expect(deriveAppName('')).to.equal('');
     });
 
-    it('plans the six deploy steps and marks the skipped ones', () => {
+    it('plans the seven deploy steps and marks the skipped ones', () => {
       const deployment = {
         repo_url: 'https://example.com/a.git',
         branch: 'master',
@@ -217,22 +218,36 @@ describe('frontend view helpers', () => {
         'build',
         'post_setup',
         'start',
+        'health',
       ]);
       expect(redeploy.filter((s) => s.skipped).map((s) => s.stage)).to.deep.equal(['pre_setup', 'build']);
-      expect(redeploy[1].title).to.equal('Update the code');
-      expect(redeploy[1].code).to.equal('git fetch --depth 1 origin master\ngit checkout -B master FETCH_HEAD');
+      // Every deploy clones into a release folder of its own next to the app folder.
+      expect(redeploy[1].title).to.equal('Clone into a new release');
+      expect(redeploy[1].code).to.equal(
+        'git clone --branch master --depth 1 https://example.com/a.git /srv/.releases/a/<time>-<commit>',
+      );
       expect(redeploy[4].command).to.equal('node migrate.js');
-      expect(redeploy[5].title).to.equal('Restart in PM2');
+      expect(redeploy[5].title).to.equal('Switch and restart in PM2');
+      expect(redeploy[6].command).to.equal('30 s without a crash');
 
       const first = planDeploy({ ...deployment, install_cmd: 'skip' }, { firstDeploy: true });
-      expect(first[1].code).to.equal('git clone --branch master --depth 1 https://example.com/a.git /srv/a');
+      expect(first[1].title).to.equal('Clone the repository');
       expect(first[2].skipped).to.equal(true);
       expect(first[5].title).to.equal('Start in PM2');
 
+      const checked = planDeploy({ ...deployment, health_url: 'http://127.0.0.1:3000/health' }, { firstDeploy: false });
+      expect(checked[6].code).to.equal('GET http://127.0.0.1:3000/health');
+
       // A redeploy of a deployment whose PM2 process was deleted starts it again.
       const offline = planDeploy(deployment, { firstDeploy: false, startsProcess: true });
-      expect(offline[1].title).to.equal('Update the code');
+      expect(offline[1].title).to.equal('Clone into a new release');
       expect(offline[5].title).to.equal('Start in PM2');
+
+      expect(planRollback(deployment, '20261211-120000-abc1234').map((s) => s.stage)).to.deep.equal([
+        'rollback',
+        'start',
+        'health',
+      ]);
       expect(pm2Summary(deployment.pm2_options)).to.equal('fork mode, 1 instance, restarts above 300 MB');
     });
 
@@ -303,12 +318,30 @@ describe('frontend view helpers', () => {
       expect(runs.a.startsProcess).to.equal(true);
     });
 
-    it('tells a clone from an update by the events once they arrive', () => {
+    it('tells a first deploy by the flag of the run, then the record', () => {
       const deployment = { last_deployed_at: 1 };
       expect(isFirstDeploy(deployment, undefined)).to.equal(false);
-      expect(
-        isFirstDeploy(deployment, { lines: [{ stage: 'clone', line: 'Cloning https://x (branch: master)...\n' }] }),
-      ).to.equal(true);
+      expect(isFirstDeploy({ last_deployed_at: null }, undefined)).to.equal(true);
+      expect(isFirstDeploy(deployment, { firstDeploy: true, lines: [] })).to.equal(true);
+    });
+
+    it('treats a run that starts with the switch to another release as a rollback', () => {
+      let runs = recordDeployEvent(
+        {},
+        { deploymentId: 'a', stage: 'rollback', line: 'Switching a to release x...\n', status: 'running' },
+        1,
+      );
+      expect(runs.a.kind).to.equal('rollback');
+      runs = startRun(runs, 'b', { kind: 'rollback', release: 'x', now: 2 });
+      expect(runs.b.kind).to.equal('rollback');
+      expect(runs.b.release).to.equal('x');
+      runs = recordDeployEvent(
+        runs,
+        { deploymentId: 'c', stage: 'start', line: 'Files of the running release...', status: 'confirm' },
+        3,
+      );
+      expect(runs.c.kind).to.equal('deploy');
+      expect(runs.c.confirmStage).to.equal('start');
     });
 
     it('picks the Deploy tab dot, first match wins', () => {
