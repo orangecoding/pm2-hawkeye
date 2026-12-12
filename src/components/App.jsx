@@ -117,7 +117,7 @@ export default function App() {
   const [storedLogsCursor, setStoredLogsCursor] = useState(null);
   const [loadingOlderLogs, setLoadingOlderLogs] = useState(false);
   const [unreadLogCount, setUnreadLogCount] = useState(0);
-  /** @type {[null|'General'|'Alerting', React.Dispatch<null|'General'|'Alerting'>]} open Settings page, or null */
+  /** @type {[null|'General'|'Alerting'|'MCP'|'Backup', React.Dispatch<null|'General'|'Alerting'|'MCP'|'Backup'>]} open Settings page, or null */
   const [settingsPage, setSettingsPage] = useState(null);
   const [appConfig, setAppConfig] = useState(null);
   const [deployOpen, setDeployOpen] = useState(false);
@@ -131,6 +131,13 @@ export default function App() {
    * @type {[Record<string, object>, React.Dispatch<Record<string, object>>]}
    */
   const [deployRuns, setDeployRuns] = useState({});
+  /**
+   * The latest `restore_progress` message: the state of the running or last
+   * restore from a backup, null until one arrived.
+   *
+   * @type {[object|null, React.Dispatch<object|null>]}
+   */
+  const [restoreState, setRestoreState] = useState(null);
   /** @type {[object|null, React.Dispatch<object|null>]} deployment record being edited, or null */
   const [editingDeployment, setEditingDeployment] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -317,6 +324,9 @@ export default function App() {
             // the POST response has not delivered yet.
             setDeployRuns((runs) => recordDeployEvent(runs, data));
             if (data.stage === 'done' || data.stage === 'error') loadDeployments();
+          } else if (type === 'restore_progress') {
+            setRestoreState(data);
+            if (!data.running) loadDeployments();
           }
           // heartbeat and connected are intentionally ignored
         } catch {
@@ -1389,6 +1399,8 @@ export default function App() {
             onClose={() => setSettingsPage(null)}
             csrfToken={csrfToken}
             onCsrfRefresh={refreshCsrf}
+            deployments={deployments}
+            restoreState={restoreState}
           />
         )}
 

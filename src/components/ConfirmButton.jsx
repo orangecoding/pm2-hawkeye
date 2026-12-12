@@ -34,9 +34,12 @@ import React, { useEffect, useRef, useState } from 'react';
  *   className?: string,
  *   disabled?: boolean,
  *   title?: string,
+ *   ariaLabel?: string,
  * }} props - `icon` is drawn before the trigger label. `className` adds
  *   classes to the trigger, e.g. `btn--sunken` on a raised card. A disabled
- *   trigger cannot open the prompt; `title` says why.
+ *   trigger cannot open the prompt; `title` says why. An icon-only trigger
+ *   passes an empty `label` and names itself with `ariaLabel`, which is also
+ *   its tooltip unless `title` is set.
  */
 export default function ConfirmButton({
   label,
@@ -48,6 +51,7 @@ export default function ConfirmButton({
   className = '',
   disabled = false,
   title,
+  ariaLabel,
 }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -96,7 +100,8 @@ export default function ConfirmButton({
         type="button"
         className={`btn${variantClass}${sizeClass}${className ? ` ${className}` : ''}`}
         disabled={disabled}
-        title={title}
+        title={title ?? ariaLabel}
+        aria-label={ariaLabel}
         onClick={() => setAsking(true)}
       >
         {icon}

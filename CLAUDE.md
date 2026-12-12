@@ -198,6 +198,41 @@ When adding new backend functionality, add corresponding tests. The CI pipeline 
   WS broadcast and an in-memory run log (`getDeployRun`) that
   `get_deployment_status` reads.
 
+- Backups (`lib/service/backup*.js`, `restoreService.js`) are one encrypted
+  file each: `backupArchive.js` writes a plaintext but authenticated summary
+  header, then a gzip'd tar under AES-256-GCM with a scrypt key from the
+  backup password; nothing is unpacked before the GCM tag of the whole file
+  is verified. `backupContent.js` stages per deployment its record
+  (`deploymentToFields`), env file, shared paths (SQLite files through
+  `db.backup()`, never `-wal`/`-shm`) and monitoring, plus optionally the
+  alerting/MCP keys and every key of Hawkeye's `.env` (`hawkeyeEnv.js`, shared
+  with the General settings route). Every backup, by hand, auto (croner job in
+  `backupService.js`) or MCP (`create_backup`, write, off by default), lands in
+  the backup folder and the newest `backup.keep` stay. Backup and restore share
+  one lock (`withBackupLock`, 409 when held). A restore unpacks into
+  `<folder>/.staging/restore-<id>` (expires after 30 min), plans each item as
+  `new`, `existing` or `plain-pm2`, then restores the settings and runs the
+  deployments one after another through `runDeploy` with trigger `restore`; an
+  existing app's shared data is swapped in by the `beforeActivate` hook right
+  before the release switch, the old data kept as `.before-restore-<stamp>`.
+  The hook stops the app by name (every cluster instance) and its undo stops
+  it again before the data goes back; `runDeploy` starts the running release
+  again when it fails after the hook but before the switch. Every move of a
+  shared path takes the SQLite side files (`-wal`, `-shm`, `-journal`) along,
+  or the WAL of one database gets replayed onto another. A failed deploy of an
+  existing app also puts its record and env file back; an overwritten env
+  file is kept as `<file>.before-restore-<stamp>`. For new and plain-PM2 items
+  only the shared paths the backup brings are set aside, and the plan names
+  them (`sharedDataNow`).
+  Progress goes out as WS `restore_progress`. The `backup.*` keys (folder,
+  keep, schedule, the password in plain text) live in `alerting_settings` too:
+  they are never backed up, never restored and never returned by
+  `GET /api/alerting/settings`, which filters to `KNOWN_ALERTING_KEYS`. A
+  wrong backup password answers 422, not 401, because the client sends every
+  401 to the login page; a file system error while decrypting is no password
+  error. `server.requestTimeout` is four hours for large uploads. The MCP key is only taken from a backup when the
+  server has none.
+
 ### Frontend structure
 
 The UI follows one path: **pick an object, then act on it.**
@@ -215,7 +250,7 @@ App.jsx                 shell, all state and API calls, selection and tab routin
 ├── ManagePanel.jsx     Manage tab - monitoring, alerts, log level, actions, delete
 │   └── Actions.jsx     PM2 axm_actions, one row per action
 ├── TimeSeriesChart.jsx the only chart: step lines, axes, crosshair, tooltip, keyboard
-├── Settings.jsx        overlay, General + Alerting + MCP server pages
+├── Settings.jsx        overlay, General + Alerting + MCP server + Backup pages
 ├── DeployModal.jsx     deploy form only (new and edit), with a live step preview
 ├── ConfirmButton.jsx   the app's only confirmation idiom
 ├── KeyValueList.jsx    key/value row editor (env vars, webhook headers and body)
@@ -231,7 +266,11 @@ WebSocket is kept per deployment id in `deployRuns` (helpers in
 a run keeps going in the background while another process is open. The
 attention list of the Overview comes from `src/services/attention.js`, the
 chart math from `src/services/chart.js`, the MCP snippets from
-`src/services/mcp.js`. Copy buttons go through `copyText` in
+`src/services/mcp.js`, the wording of the Backup page and its restore overview
+from `src/services/backup.js`. The Backup page opens a restore in place of the
+list (password, overview, progress); those views live in
+`settings/BackupRestore.jsx`, the state and requests stay in `BackupSettings.jsx`. The Settings pages share `CopyButton` and
+`Toggle` from `settings/SettingsControls.jsx`. Copy buttons go through `copyText` in
 `src/services/clipboard.js`, which falls back to a selected textarea on plain
 HTTP, where the Clipboard API is missing.
 

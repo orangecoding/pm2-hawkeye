@@ -19,6 +19,8 @@ import { getDb } from '../lib/storage/db.js';
 import { getMcpSettings, setMcpEnabled, setToolOverrides, rotateMcpKey } from '../lib/storage/mcpSettingsStorage.js';
 import { createDeployment } from '../lib/storage/deploymentStorage.js';
 import { TOOLS } from '../lib/transport/mcpTools.js';
+import { saveBackupSettings, setBackupPassword } from '../lib/service/backupSettings.js';
+import config from '../lib/config.js';
 import logger from '../lib/service/logger.js';
 
 const READ_TOOLS = TOOLS.filter((tool) => tool.access === 'read').map((tool) => tool.name);
@@ -367,6 +369,80 @@ describe('MCP endpoint', () => {
         expect(result.isError).to.equal(true);
         expect(result.content[0].text).to.contain('has no env file');
         expect(result.content[0].text).to.contain(path.join(dir, 'apps', '.shared', 'env-app', '.env'));
+      });
+    });
+
+    describe('create_backup', () => {
+      let folder;
+
+      beforeEach(() => {
+        getDb().prepare("DELETE FROM alerting_settings WHERE key LIKE 'backup.%'").run();
+        folder = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-mcp-backup-'));
+        saveBackupSettings({ folder });
+      });
+
+      afterEach(() => {
+        getDb().prepare("DELETE FROM alerting_settings WHERE key LIKE 'backup.%'").run();
+        fs.rmSync(folder, { recursive: true, force: true });
+      });
+
+      it('is off by default', async () => {
+        const key = enableServer();
+        const res = await rpc(key, 'tools/list');
+        expect(res.body.result.tools.map((tool) => tool.name)).to.not.include('create_backup');
+      });
+
+      it('backs up only the Hawkeye settings', async () => {
+        const key = enableServer();
+        setToolOverrides({ create_backup: true });
+        setBackupPassword('correct horse');
+        const result = await callTool(key, 'create_backup', { scope: 'settings' });
+        expect(result.isError).to.not.equal(true);
+        const backup = JSON.parse(result.content[0].text);
+        expect(backup.file).to.match(/^hawkeye-backup-\d{8}-\d{6}-mcp\.hkb$/);
+        expect(backup.deployments).to.deep.equal([]);
+        expect(backup.settings).to.equal(true);
+        expect(backup.size).to.be.above(0);
+        expect(fs.existsSync(path.join(folder, backup.file))).to.equal(true);
+      });
+
+      it('names no secret in its answer', async () => {
+        const key = enableServer();
+        setToolOverrides({ create_backup: true });
+        setBackupPassword('correct horse');
+        createDeployment({
+          pm2Name: 'backup-app',
+          repoUrl: 'https://github.com/example/backup-app.git',
+          branch: 'main',
+          deployPath: path.join(config.DEPLOY_BASE_DIR, 'backup-app'),
+          startScript: 'index.js',
+          installCmd: 'npm install',
+          envVars: { API_TOKEN: 'super-secret-value' },
+          pm2Options: {},
+        });
+        const result = await callTool(key, 'create_backup', { scope: 'all' });
+        const text = result.content[0].text;
+        expect(result.isError).to.not.equal(true);
+        expect(JSON.parse(text).deployments).to.deep.equal(['backup-app']);
+        expect(text).to.not.contain('super-secret-value');
+        expect(text).to.not.contain('correct horse');
+      });
+
+      it('asks for names when the scope is deployments', async () => {
+        const key = enableServer();
+        setToolOverrides({ create_backup: true });
+        setBackupPassword('correct horse');
+        const result = await callTool(key, 'create_backup', { scope: 'deployments' });
+        expect(result.isError).to.equal(true);
+        expect(result.content[0].text).to.contain('Name at least one deployment.');
+      });
+
+      it('fails without a backup password', async () => {
+        const key = enableServer();
+        setToolOverrides({ create_backup: true });
+        const result = await callTool(key, 'create_backup', { scope: 'settings' });
+        expect(result.isError).to.equal(true);
+        expect(result.content[0].text).to.contain('Set a backup password first.');
       });
     });
 

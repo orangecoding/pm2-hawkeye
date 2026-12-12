@@ -123,6 +123,7 @@ const TRIGGERS = {
   manual: { label: 'Manual', title: 'Deployed by hand from Hawkeye' },
   mcp: { label: 'MCP', title: 'Deployed by an MCP client' },
   rollback: { label: 'Rollback', title: 'An earlier release was put live again' },
+  restore: { label: 'Restore', title: 'Deployed by a restore from a backup' },
 };
 
 /**

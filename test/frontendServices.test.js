@@ -13,6 +13,16 @@ import {
   groupTools,
   isPlainHttpRemote,
 } from '../src/services/mcp.js';
+import {
+  RESTORE_SCOPE_NOTE,
+  TRIGGER_LABELS,
+  backupContents,
+  deploymentContents,
+  describeSchedule,
+  planItemTag,
+  planItemWarnings,
+  settingsPlanLines,
+} from '../src/services/backup.js';
 
 describe('frontend services', () => {
   describe('fetchWithCsrf', () => {
@@ -261,5 +271,120 @@ describe('MCP settings helpers', () => {
     expect(isPlainHttpRemote({ protocol: 'http:', hostname: '10.0.0.12' })).to.equal(true);
     expect(isPlainHttpRemote({ protocol: 'http:', hostname: 'localhost' })).to.equal(false);
     expect(isPlainHttpRemote({ protocol: 'https:', hostname: 'hawkeye.example.com' })).to.equal(false);
+  });
+
+  describe('backup', () => {
+    const item = {
+      name: 'app',
+      kind: 'new',
+      deployPath: '/opt/apps/app',
+      sharedPaths: [],
+      envFilePath: null,
+      envFileNote: null,
+      folderAtPath: false,
+    };
+
+    it('describes a schedule as one sentence', () => {
+      expect(describeSchedule({ enabled: false, frequency: 'daily', weekday: 1, time: '03:00' })).to.equal(
+        'Automatic backup is off.',
+      );
+      expect(describeSchedule({ enabled: true, frequency: 'daily', weekday: 1, time: '03:00' })).to.equal(
+        'Automatic backup every day at 03:00.',
+      );
+      expect(describeSchedule({ enabled: true, frequency: 'weekly', weekday: 0, time: '02:30' })).to.equal(
+        'Automatic backup every Sunday at 02:30.',
+      );
+    });
+
+    it('names the trigger of a backup', () => {
+      expect(TRIGGER_LABELS).to.deep.equal({ manual: 'By hand', auto: 'Automatic', mcp: 'MCP' });
+    });
+
+    it('lists what a backup holds, settings last', () => {
+      expect(backupContents({ deployments: ['a', 'b'], settings: true })).to.deep.equal(['a', 'b', 'Settings']);
+      expect(backupContents({ deployments: ['a'], settings: false })).to.deep.equal(['a']);
+      expect(backupContents({ deployments: [], settings: true })).to.deep.equal(['Settings']);
+    });
+
+    it('says what a backup takes of a deployment', () => {
+      expect(deploymentContents({ pm2_name: 'a' })).to.equal('Configuration');
+      expect(
+        deploymentContents({ pm2_name: 'a', pm2_options: { env_file: '.env' }, shared_paths: ['db', 'uploads'] }),
+      ).to.equal('Configuration, env file, shared db, uploads');
+    });
+
+    it('tags a new app neutrally and a replaced one as a warning', () => {
+      expect(planItemTag(item)).to.deep.equal({ text: 'New', warn: false });
+      expect(planItemTag({ ...item, kind: 'existing' })).to.deep.equal({
+        text: 'Replaces the running app',
+        warn: true,
+      });
+      expect(planItemTag({ ...item, kind: 'plain-pm2' })).to.deep.equal({ text: 'Replaces a PM2 process', warn: true });
+    });
+
+    it('says of a new app only that it is created', () => {
+      expect(planItemWarnings(item)).to.deep.equal(['Is created and deployed.']);
+    });
+
+    it('says that an existing app is replaced, and stopped when it has shared data', () => {
+      expect(planItemWarnings({ ...item, kind: 'existing' })).to.deep.equal([
+        'Its configuration is replaced by the backup, then it is redeployed.',
+      ]);
+      expect(planItemWarnings({ ...item, kind: 'existing', sharedPaths: [{ path: 'db', bytes: 10 }] })).to.deep.equal([
+        'Its configuration is replaced by the backup, then it is redeployed.',
+        'The app stops right before the switch. Its current data stays next to it as .before-restore-<time>.',
+      ]);
+    });
+
+    it('says that shared data on disk is set aside and replaced', () => {
+      expect(planItemWarnings({ ...item, kind: 'plain-pm2', sharedDataNow: ['db', 'uploads'] })).to.deep.equal([
+        'The PM2 process of this name is stopped and removed, then the app is deployed.',
+        'Its shared data on disk (db, uploads) stays next to it as .before-restore-<time>. The data of the backup takes its place.',
+      ]);
+    });
+
+    it('says that a plain PM2 process is removed', () => {
+      expect(planItemWarnings({ ...item, kind: 'plain-pm2' })).to.deep.equal([
+        'The PM2 process of this name is stopped and removed, then the app is deployed.',
+      ]);
+    });
+
+    it('notes a folder at the app path and an env file the backup does not hold', () => {
+      expect(
+        planItemWarnings({ ...item, folderAtPath: true, envFileNote: 'The env file does not exist.' }),
+      ).to.deep.equal([
+        'Is created and deployed.',
+        'The folder at /opt/apps/app is kept as the previous release.',
+        'The env file is not part of the backup. The env file does not exist.',
+      ]);
+    });
+
+    it('says that setup files and SSH keys are not part of a backup', () => {
+      expect(RESTORE_SCOPE_NOTE).to.equal(
+        'Not part of any backup: SSH keys and files that setup scripts read from elsewhere.',
+      );
+    });
+
+    it('lists what the settings restore changes, never a value, and leaves the restart to the tag', () => {
+      expect(
+        settingsPlanLines({
+          alerting: true,
+          mcpKeyTakenOver: true,
+          envChanges: [
+            { key: 'AUTH_PASSWORD_HASH', secret: true },
+            { key: 'PORT', secret: false },
+          ],
+          restartNeeded: true,
+        }),
+      ).to.deep.equal([
+        'Alerting settings and MCP tool switches are replaced by the backup.',
+        'The MCP key of the backup is taken over.',
+        '.env keys that change: AUTH_PASSWORD_HASH, PORT.',
+        'The sign-in of the backup replaces the current one.',
+      ]);
+      expect(
+        settingsPlanLines({ alerting: false, mcpKeyTakenOver: false, envChanges: [], restartNeeded: false }),
+      ).to.deep.equal(["Hawkeye's .env stays as it is."]);
+    });
   });
 });

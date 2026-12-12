@@ -193,6 +193,16 @@ describe('POST /api/alerting/test/alerta', () => {
     expect(res.body.settings).to.not.have.property('reporter.alerta.targets');
   });
 
+  it('never returns the backup settings, the password above all', async () => {
+    getDb()
+      .prepare('INSERT INTO alerting_settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('backup.password', 'correct horse', Date.now());
+    const { cookie } = await getAuthSession();
+    const res = await request(app).get('/api/alerting/settings').set('Cookie', cookie);
+    expect(res.status).to.equal(200);
+    expect(JSON.stringify(res.body)).to.not.include('correct horse');
+  });
+
   it('saves the alerta settings keys', async () => {
     const { cookie, csrfToken } = await getAuthSession();
     const res = await request(app)

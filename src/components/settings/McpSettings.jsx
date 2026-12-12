@@ -5,7 +5,6 @@
 
 import React, { useEffect, useState } from 'react';
 import { fetchJson, fetchWithCsrf } from '../../services/api.js';
-import { copyText } from '../../services/clipboard.js';
 import {
   maskKey,
   buildCliSnippet,
@@ -15,85 +14,13 @@ import {
   isPlainHttpRemote,
 } from '../../services/mcp.js';
 import ConfirmButton from '../ConfirmButton.jsx';
-import { ArrowClockwise, Check, Copy, Eye, EyeSlash, Info, Warning } from '../Icon.jsx';
+import { ArrowClockwise, Eye, EyeSlash, Info, Warning } from '../Icon.jsx';
+import { CopyButton, Toggle } from './SettingsControls.jsx';
 
 const SNIPPET_TABS = [
   { id: 'cli', label: 'Command line' },
   { id: 'json', label: '.mcp.json' },
 ];
-
-/** How long a copy button shows its result before it resets. */
-const COPY_FEEDBACK_MS = 1600;
-
-/**
- * Copy button with its own short-lived "Copied" state.
- *
- * @param {{ text: string, label: string, iconOnly?: boolean }} props - `label`
- *   is the accessible name; the icon-only variant shows no text.
- */
-function CopyButton({ text, label, iconOnly = false }) {
-  const [result, setResult] = useState(null);
-
-  useEffect(() => {
-    if (!result) return undefined;
-    const timer = setTimeout(() => setResult(null), COPY_FEEDBACK_MS);
-    return () => clearTimeout(timer);
-  }, [result]);
-
-  async function copy() {
-    setResult((await copyText(text)) ? 'copied' : 'failed');
-  }
-
-  const icon = result === 'copied' ? <Check size={iconOnly ? 15 : 13} /> : <Copy size={iconOnly ? 15 : 13} />;
-  const state = result ? ` mcp-copy--${result}` : '';
-
-  if (iconOnly) {
-    return (
-      <button
-        type="button"
-        className={`btn btn--icon mcp-copy${state}`}
-        aria-label={label}
-        title={label}
-        onClick={copy}
-      >
-        {icon}
-      </button>
-    );
-  }
-  return (
-    <button
-      type="button"
-      className={`btn btn--sm mcp-copy mcp-copy--overlay${state}`}
-      aria-label={label}
-      onClick={copy}
-    >
-      {icon}
-      {result === 'copied' ? 'Copied' : result === 'failed' ? 'Copy failed' : 'Copy'}
-    </button>
-  );
-}
-
-/**
- * Toggle switch in the app's `.toggle` markup.
- *
- * @param {{ checked: boolean, onChange: (checked: boolean) => void, label: string, text?: string, disabled?: boolean }} props
- *   `label` is the accessible name, `text` an optional visible state label.
- */
-function Toggle({ checked, onChange, label, text, disabled = false }) {
-  return (
-    <label className="toggle">
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        aria-label={label}
-        onChange={(e) => onChange(e.target.checked)}
-      />
-      <span className="toggle-track" />
-      {text && <span className="toggle-label">{text}</span>}
-    </label>
-  );
-}
 
 /**
  * Settings page of the MCP server: the on/off switch, the access key, the
@@ -233,8 +160,8 @@ export default function McpSettings({ csrfToken, onCsrfRefresh }) {
                   </span>
                 </span>
               </div>
-              <div className="mcp-input-row">
-                <input id="mcp-endpoint" className="input mcp-mono" type="text" readOnly value={url} />
+              <div className="input-row">
+                <input id="mcp-endpoint" className="input input-mono" type="text" readOnly value={url} />
                 <CopyButton text={url} label="Copy endpoint" iconOnly />
               </div>
             </div>
@@ -270,8 +197,8 @@ export default function McpSettings({ csrfToken, onCsrfRefresh }) {
             </h3>
             <div className="field">
               <label htmlFor="mcp-key">Key</label>
-              <div className="mcp-input-row">
-                <input id="mcp-key" className="input mcp-mono" type="text" readOnly value={shownKey} />
+              <div className="input-row">
+                <input id="mcp-key" className="input input-mono" type="text" readOnly value={shownKey} />
                 <button
                   type="button"
                   className="btn btn--icon"

@@ -101,6 +101,7 @@ describe('frontend view helpers', () => {
       expect(deployTrigger('watcher').label).to.equal('Auto');
       expect(deployTrigger('manual').label).to.equal('Manual');
       expect(deployTrigger('mcp').label).to.equal('MCP');
+      expect(deployTrigger('restore').label).to.equal('Restore');
       expect(deployTrigger(null).label).to.equal('Earlier');
     });
   });

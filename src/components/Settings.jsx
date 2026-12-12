@@ -9,12 +9,14 @@ import { useDialogFocus } from '../services/dialog.js';
 import GeneralSettings from './settings/GeneralSettings.jsx';
 import AlertingSettings from './settings/AlertingSettings.jsx';
 import McpSettings from './settings/McpSettings.jsx';
+import BackupSettings from './settings/BackupSettings.jsx';
 import { X } from './Icon.jsx';
 
 const PAGES = [
   { id: 'General', label: 'General', desc: 'Server, sign in, retention' },
   { id: 'Alerting', label: 'Alerting', desc: 'When and where to notify' },
   { id: 'MCP', label: 'MCP server', desc: 'Agent access, key, tools' },
+  { id: 'Backup', label: 'Backup', desc: 'Backups, schedule, restore' },
 ];
 
 /**
@@ -30,11 +32,21 @@ const PAGES = [
  *   onClose: () => void,
  *   csrfToken: string | null,
  *   onCsrfRefresh: () => Promise<void>,
- *   initialPage?: 'General' | 'Alerting' | 'MCP',
+ *   initialPage?: 'General' | 'Alerting' | 'MCP' | 'Backup',
+ *   deployments: { pm2_name: string }[],
+ *   restoreState: object | null,
  * }} props - `initialPage` is the page shown on open, e.g. Alerting when
- *   the Manage tab links to the alert rules.
+ *   the Manage tab links to the alert rules. `deployments` and
+ *   `restoreState` (the latest restore progress) feed the Backup page.
  */
-export default function Settings({ onClose, csrfToken, onCsrfRefresh, initialPage = 'General' }) {
+export default function Settings({
+  onClose,
+  csrfToken,
+  onCsrfRefresh,
+  initialPage = 'General',
+  deployments,
+  restoreState,
+}) {
   const [activePage, setActivePage] = useState(initialPage);
   const [alertingSettings, setAlertingSettings] = useState({});
   const [alertingSettingsLoaded, setAlertingSettingsLoaded] = useState(false);
@@ -156,6 +168,15 @@ export default function Settings({ onClose, csrfToken, onCsrfRefresh, initialPag
             {activePage === 'General' && <GeneralSettings csrfToken={csrfToken} onCsrfRefresh={onCsrfRefresh} />}
 
             {activePage === 'MCP' && <McpSettings csrfToken={csrfToken} onCsrfRefresh={onCsrfRefresh} />}
+
+            {activePage === 'Backup' && (
+              <BackupSettings
+                csrfToken={csrfToken}
+                onCsrfRefresh={onCsrfRefresh}
+                deployments={deployments}
+                restoreState={restoreState}
+              />
+            )}
 
             {activePage === 'Alerting' && alertingSettingsLoaded && (
               <AlertingSettings

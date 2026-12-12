@@ -36,6 +36,7 @@
 - **Single WebSocket connection** - process list, live stats, log lines and deploy progress share one multiplexed stream; only stored history is refreshed over HTTP
 - **Alerting** - webhook and ntfy notifications when monitored processes log errors, with per-process mute and throttle support
 - **MCP server** - let Claude Code and other AI agents read logs and metrics, restart processes and deploy apps, with a rotatable key and a switch per tool
+- **Backup and restore** - encrypted backups of deployments (configuration, env file, shared data) and of PM2-Hawkeye's own settings, by hand, on a schedule or over MCP
 - **Dark-mode UI** - clean, responsive dashboard that works on desktop and mobile
 
 ### How the dashboard is laid out
@@ -617,6 +618,51 @@ The directory is created automatically on first deploy. Use an absolute path to 
 
 ---
 
+## Backup and restore
+
+**Settings - Backup** makes encrypted backups of your deployments and of PM2-Hawkeye's own settings, and puts them back on this server.
+
+### What a backup holds
+
+- **Per deployment:** its whole configuration (repository, branch, scripts, PM2 options, env vars, shared paths, health URL, auto-deploy settings), its env file when it is one the deploy form can edit (see [Env file](#env-file)), everything in its shared paths, and whether it is monitored with its alert settings. SQLite databases in a shared path are copied through SQLite's backup API, so a running app cannot leave a torn copy behind.
+- **Hawkeye settings** (a checkbox of its own): the alerting settings, the MCP settings and every key of PM2-Hawkeye's `.env`, the sign-in included.
+
+Not in a backup: the code (a restore clones the branch again and deploys its head, not the commit that was live at backup time), `node_modules`, older releases, logs and metric history, SSH deploy keys, and files that pre or post-setup scripts read from elsewhere on the server. The restore overview says so as well.
+
+### Password
+
+Every backup is encrypted with AES-256-GCM, the key derived from the backup password with scrypt. On the first visit the Backup page asks for it before anything else. Later it sits at the bottom of the page under **Settings**, where it can be shown, copied and changed like the MCP key; keep a copy outside the server, since a backup cannot be opened without it. A new password only applies to new backups. Old backups keep the password they were made with, and a restore asks for it when the stored one does not fit.
+
+The password is stored in the database in plain text so the page can show it. `GET /api/alerting/settings` never returns it, and neither does any MCP tool.
+
+### Making backups
+
+- **By hand:** **Back up now** lists the deployments (all checked) and the Hawkeye settings, **Create backup** writes the file. It is offered as a download right away.
+- **Automatic backup:** daily or weekly at a set time, every deployment plus the settings, switched on under **Settings** on the same page. A failed automatic backup sends an alert through the enabled reporters.
+- **Over MCP:** the `create_backup` tool, see [Tools](#tools).
+
+Every backup is written into the backup folder, by default `backups` next to the SQLite database, as `hawkeye-backup-<date>-<time>-<manual|auto|mcp>.hkb` (mode 600). The page lists them newest first with **Download**, **Restore** and a delete button. After each backup only the newest ones are kept, 7 unless you set another number under **Keep**. The folder can live on another disk. Inside `DEPLOY_BASE_DIR` it has to be a dot folder such as `.backups`, so it is never taken for an app.
+
+### Restoring
+
+Click **Restore** on a backup in the list, or **Restore from file** to upload a `.hkb` file (up to 5 GB). Opening it unpacks it into `.staging` inside the backup folder and changes nothing yet. The restore opens in place of the list, with a link back to it, and shows one card per deployment of the backup, each with a checkbox and a tag:
+
+- **New:** the app is created and deployed.
+- **Replaces the running app:** its configuration is replaced by the backup and it is redeployed. When the backup brings shared data, the running app (every instance of it) is stopped right before the switch and its current data is kept as `<path>.before-restore-<time>` next to it. If that deploy fails, the app gets its previous data, configuration and env file back.
+- **Replaces a PM2 process** with this name that PM2-Hawkeye did not deploy: it is stopped and removed from PM2, then the app is deployed.
+
+Shared data that is already on disk for a new or plain PM2 app, for example after PM2-Hawkeye lost its own database, is kept as `<path>.before-restore-<time>` as well, and the overview names it. Only the shared paths the backup brings are touched. A database shared as a single file moves together with its `-wal` and `-shm` files. An env file the restore overwrites is kept next to it as `<file>.before-restore-<time>` (mode 600).
+
+The settings card lists what changes: alerting and MCP tool switches and the `.env` keys that change (never their values). Its tag says when PM2-Hawkeye needs a restart for them. The MCP key and its on/off switch are only taken from the backup when this server has no MCP key yet, so a restore never locks out agents that already use this server's key.
+
+After you confirm, the settings are restored first, then the deployments one after another, each through the normal deploy with health check and rollback (shown with the trigger **Restore**). A deployment that fails does not stop the next one. Progress shows in the same view and in the Deploy tab of each app. An opened backup expires after 30 minutes, and only one backup or restore runs at a time.
+
+Restored `.env` keys such as `PORT` or the `AUTH_*` sign-in take effect after a restart of PM2-Hawkeye (`pm2 restart pm2-hawkeye`).
+
+A large upload takes a while. PM2-Hawkeye gives a request up to four hours. Behind nginx, raise `client_max_body_size` (for example to `5g`, the default of 1 MB refuses every real backup) and `proxy_read_timeout`, and consider `proxy_request_buffering off` so the upload streams through instead of filling the proxy's disk first.
+
+---
+
 ## MCP server
 
 PM2-Hawkeye has a built-in [MCP](https://modelcontextprotocol.io) server, so an AI agent such as Claude Code can look at your processes, read their logs and metrics, and, if you allow it, restart processes and deploy apps. It is off until you turn it on.
@@ -677,6 +723,7 @@ Read tools are on by default. Write and destructive tools are off until you turn
 | `redeploy` | write | Build a new release, switch to it and restart, with health check and rollback (runs code). `discardLocalChanges` skips the local-changes question |
 | `rollback_deployment` | write | Put an earlier release live again, with the same health check |
 | `confirm_deployment` | write | Answer the question of a running deploy (local changes, or files that would be left behind) |
+| `create_backup` | write | Make an encrypted backup in the backup folder: everything, named deployments, or only the Hawkeye settings. Answers with file name, size and contents. Agents can create backups, never read, download or restore them |
 | `delete_process` | destructive | Remove a process, optionally with its deployment and directory |
 | `delete_deployment` | destructive | Delete a deployment record |
 

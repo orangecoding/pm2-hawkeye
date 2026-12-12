@@ -24,6 +24,7 @@ import {
   releasesDir,
   sharedDir,
 } from '../lib/service/releases.js';
+import { fakePm2, git } from './helpers/deployFixtures.js';
 import { checkHealth, healthBaseline, normalizeHealthUrl } from '../lib/service/healthCheck.js';
 import { getDeployRun, resolveConfirmation, runDeploy, runRestart, runRollback } from '../lib/service/deployRunner.js';
 import {
@@ -32,56 +33,6 @@ import {
   getAllDeployments,
   getDeploymentById,
 } from '../lib/storage/deploymentStorage.js';
-
-function git(cwd, ...args) {
-  return execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim();
-}
-
-/**
- * A stand-in for PM2 with one process per name. A start bumps the pid; a
- * process whose start script contains CRASH restarts on every look, the way
- * PM2 restarts an app that keeps dying.
- */
-function fakePm2() {
-  const processes = new Map();
-  const crashing = new Set();
-  let pid = 100;
-  return {
-    processes,
-    /** The options of every start, oldest first. */
-    starts: [],
-    startProcess: async function (options) {
-      this.starts.push(structuredClone(options));
-      const script = path.resolve(options.cwd, options.script);
-      if (fs.readFileSync(script, 'utf8').includes('CRASH')) crashing.add(options.name);
-      else crashing.delete(options.name);
-      const before = processes.get(options.name);
-      pid += 1;
-      processes.set(options.name, {
-        name: options.name,
-        pid,
-        pm_id: 0,
-        pm2_env: {
-          status: 'online',
-          pm_exec_path: script,
-          pm_cwd: options.cwd,
-          pm_uptime: pid,
-          restart_time: before ? before.pm2_env.restart_time : 0,
-          args: [],
-          node_args: [],
-          env: { ...options.env },
-        },
-      });
-    },
-    loadProcessList: async () => {
-      for (const name of crashing) processes.get(name).pm2_env.restart_time += 1;
-      return structuredClone([...processes.values()]);
-    },
-  };
-}
 
 describe('releases', () => {
   describe('normalizeSharedPaths', () => {
@@ -355,6 +306,107 @@ describe('deploying into releases', function () {
     assert.equal(live(), good);
     assert.equal((await listReleases(deployPath)).length, 1, 'the failed release is removed');
     assert.equal(fs.readFileSync(pm2.processes.get('release-app').pm2_env.pm_exec_path, 'utf8'), '// one');
+  });
+
+  describe('beforeActivate', () => {
+    it('runs once, right before the switch', async () => {
+      pushIndex('// one');
+      create();
+      await deploy({ isRedeploy: false });
+      const good = live();
+      const startsBefore = pm2.starts.length;
+      pushIndex('// two');
+      const seen = [];
+
+      const result = await deploy({
+        beforeActivate: async () => {
+          seen.push({ live: live(), starts: pm2.starts.length, releases: (await listReleases(deployPath)).length });
+          return async () => {};
+        },
+      });
+
+      assert.deepEqual(result, { ok: true });
+      assert.deepEqual(seen, [{ live: good, starts: startsBefore, releases: 2 }]);
+    });
+
+    it('undoes before the previous release starts again when the health check fails', async () => {
+      pushIndex('// one');
+      create();
+      await deploy({ isRedeploy: false });
+      pushIndex('CRASH');
+      const order = [];
+      const start = pm2.startProcess;
+      pm2.startProcess = async function (options) {
+        order.push(`start ${fs.readFileSync(path.resolve(options.cwd, options.script), 'utf8')}`);
+        return start.call(this, options);
+      };
+
+      const result = await deploy({
+        beforeActivate: async () => {
+          order.push('hook');
+          return async () => order.push('undo');
+        },
+      });
+
+      assert.equal(result.ok, false);
+      assert.deepEqual(order, ['hook', 'start CRASH', 'undo', 'start // one']);
+    });
+
+    it('starts the running release again when the switch itself fails after the hook', async () => {
+      pushIndex('// one');
+      create();
+      await deploy({ isRedeploy: false });
+      pushIndex('// two');
+      const order = [];
+      const start = pm2.startProcess;
+      pm2.startProcess = async function (options) {
+        order.push(`start ${fs.readFileSync(path.resolve(options.cwd, options.script), 'utf8')}`);
+        return start.call(this, options);
+      };
+      const parent = path.dirname(deployPath);
+
+      let result;
+      try {
+        result = await deploy({
+          beforeActivate: async () => {
+            order.push('hook');
+            // The link cannot be replaced in a folder nobody may write to.
+            fs.chmodSync(parent, 0o555);
+            return async () => order.push('undo');
+          },
+        });
+      } finally {
+        fs.chmodSync(parent, 0o755);
+      }
+
+      assert.equal(result.ok, false);
+      assert.deepEqual(order, ['hook', 'undo', 'start // one']);
+      assert.match(result.error, /Started the running release again\./);
+    });
+
+    it('is not called and nothing is undone when the deploy fails before the switch', async () => {
+      pushIndex('// one');
+      create({ installCmd: 'false' });
+      const calls = [];
+
+      const result = await deploy({
+        isRedeploy: false,
+        beforeActivate: async () => {
+          calls.push('hook');
+          return async () => calls.push('undo');
+        },
+      });
+
+      assert.equal(result.ok, false);
+      assert.deepEqual(calls, []);
+    });
+  });
+
+  it('stores the restore trigger in the deploy history', async () => {
+    pushIndex('// one');
+    create();
+    await deploy({ isRedeploy: false, trigger: 'restore' });
+    assert.equal(withHistory().deploys[0].triggered_by, 'restore');
   });
 
   it('keeps the three newest releases', async () => {

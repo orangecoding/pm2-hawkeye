@@ -279,6 +279,7 @@ h4 {
   color: var(--text);
   font-size: 0.8125rem;
   font-weight: 500;
+  text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 60ms ease;
@@ -2841,20 +2842,20 @@ h4 {
   align-items: center;
   gap: var(--s-2);
 }
-.mcp-input-row {
+.input-row {
   display: flex;
   align-items: center;
   gap: var(--s-1);
 }
-.mcp-input-row .input {
+.input-row .input {
   flex: 1;
   min-width: 0;
 }
-.mcp-input-row .input[readonly] {
+.input-row .input[readonly] {
   opacity: 1;
   cursor: text;
 }
-.mcp-mono {
+.input-mono {
   font-family: var(--font-mono);
   font-size: 0.75rem;
   letter-spacing: 0.02em;
@@ -2877,15 +2878,15 @@ h4 {
 .mcp-snippet .code-preview {
   padding-right: 6.5rem;
 }
-.mcp-copy--overlay {
+.copy-btn--overlay {
   position: absolute;
   top: var(--s-2);
   right: var(--s-2);
 }
-.mcp-copy--copied {
+.copy-btn--copied {
   color: var(--success);
 }
-.mcp-copy--failed {
+.copy-btn--failed {
   color: var(--critical);
 }
 .mcp-tls-hint {
@@ -2973,6 +2974,437 @@ h4 {
 .mcp-tool-name[data-enabled='true'] {
   color: var(--text);
 }
+/* ── Backup ───────────────────────────────────────────────────────────────
+   The list of backups is the page: a toolbar above it, the settings of all
+   backups below it. A restore replaces the page with a view of its own
+   (.backup-view) that has a back link, a title and a footer.
+   ───────────────────────────────────────────────────────────────────────── */
+.settings-page.backup-page {
+  max-width: 45rem;
+}
+.backup-page p code {
+  padding: 0.0625rem 0.25rem;
+  border-radius: var(--r-1);
+  background: var(--bg-2);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.backup-callout-text {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--text);
+}
+.backup-created {
+  align-items: center;
+  padding: var(--s-3);
+}
+.backup-created .callout-icon {
+  color: var(--success);
+}
+.backup-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--accent);
+  cursor: pointer;
+}
+.backup-link:hover {
+  color: var(--accent-hover);
+}
+.backup-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.backup-summary {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--text-dim);
+}
+.backup-summary .num {
+  color: var(--text);
+}
+.backup-toolbar-actions {
+  display: flex;
+  gap: var(--s-2);
+}
+.backup-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 0.0625rem solid var(--border);
+  border-radius: var(--r-1);
+}
+.backup-row {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-2) var(--s-3);
+}
+.backup-row + .backup-row {
+  border-top: 0.0625rem solid var(--border);
+}
+.backup-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+.backup-row-time {
+  font-size: 0.8125rem;
+  color: var(--text);
+}
+.backup-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.backup-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+.backup-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding: var(--s-6);
+  border: 0.0625rem dashed var(--border-strong);
+  border-radius: var(--r-1);
+  text-align: center;
+}
+.backup-chooser {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border: 0.0625rem solid var(--accent-line);
+  border-radius: var(--r-1);
+  background: var(--bg-2);
+}
+.backup-chooser-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.backup-chooser-title {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.backup-picks {
+  display: flex;
+  flex-direction: column;
+  border: 0.0625rem solid var(--border);
+  border-radius: var(--r-1);
+  background: var(--bg-1);
+}
+.backup-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  cursor: pointer;
+}
+.backup-pick + .backup-pick {
+  border-top: 0.0625rem solid var(--border);
+}
+.backup-pick input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.backup-pick .hint {
+  margin-left: auto;
+}
+.backup-pick-name {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.backup-chooser-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+}
+.backup-card {
+  display: flex;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border: 0.0625rem solid var(--border);
+  border-radius: var(--r-1);
+  background: var(--bg-2);
+}
+.backup-card--accent {
+  border-color: var(--accent-line);
+}
+.backup-card-icon {
+  flex-shrink: 0;
+  margin-top: 0.125rem;
+  color: var(--muted);
+}
+.backup-card--accent .backup-card-icon {
+  color: var(--accent);
+}
+.backup-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: var(--s-3);
+  min-width: 0;
+}
+.backup-card-body > div > .hint {
+  margin-top: 0.125rem;
+}
+.backup-card-title {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.backup-card-text {
+  margin: var(--s-1) 0 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+.backup-input-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.backup-input-row .input {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.backup-settings-title {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.backup-settings {
+  border: 0.0625rem solid var(--border);
+  border-radius: var(--r-1);
+}
+.backup-settings-block {
+  display: grid;
+  grid-template-columns: 8.75rem minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s-4);
+  padding: var(--s-4);
+}
+.backup-settings-block + .backup-settings-block {
+  border-top: 0.0625rem solid var(--border);
+}
+.backup-settings-label {
+  padding-top: 0.4375rem;
+  font-size: 0.8125rem;
+  color: var(--text-dim);
+}
+.backup-settings-control {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.backup-schedule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.backup-schedule .select {
+  width: auto;
+}
+.backup-schedule-word {
+  font-size: 0.8125rem;
+  color: var(--text-dim);
+}
+.backup-inline {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.backup-time {
+  width: 6.5rem;
+}
+.backup-keep {
+  width: 4.5rem;
+}
+.backup-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.backup-back {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: var(--s-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.backup-back:hover {
+  color: var(--text);
+}
+.backup-view-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.backup-view-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.backup-view-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  padding-top: var(--s-3);
+  border-top: 0.0625rem solid var(--border);
+}
+.restore-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.restore-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 0.0625rem solid var(--border);
+  border-radius: var(--r-1);
+  background: var(--bg-2);
+}
+.restore-item[data-warn='true'] {
+  border-color: var(--warning-callout-line);
+}
+.restore-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  cursor: pointer;
+}
+.restore-item-head input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.restore-item-head strong {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.restore-item-tag {
+  margin-left: auto;
+}
+.restore-item-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  margin: 0;
+  padding-left: var(--s-6);
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}
+.restore-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.125rem var(--s-3);
+  margin: 0 0 0 var(--s-6);
+  font-size: 0.75rem;
+}
+.restore-facts dt {
+  color: var(--muted);
+}
+.restore-facts dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.restore-facts-size {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.restore-steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 0.0625rem solid var(--border);
+  border-radius: var(--r-1);
+}
+.restore-step {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  font-size: 0.8125rem;
+}
+.restore-step + .restore-step {
+  border-top: 0.0625rem solid var(--border);
+}
+.restore-step-name {
+  flex-shrink: 0;
+  min-width: 8rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.restore-step-text {
+  min-width: 0;
+  color: var(--text-dim);
+}
+.restore-step-text[data-status='failed'] {
+  color: var(--critical);
+}
+.restore-step-icon {
+  flex-shrink: 0;
+  margin-top: 0.125rem;
+  color: var(--muted);
+}
+.restore-step-icon[data-status='done'] {
+  color: var(--success);
+}
+.restore-step-icon[data-status='failed'] {
+  color: var(--critical);
+}
+.restore-step-icon[data-status='running'] {
+  color: var(--info);
+}
+.restore-step-icon--queued {
+  width: 0.9375rem;
+  height: 0.9375rem;
+  border: 0.125rem solid var(--border-strong);
+  border-radius: 50%;
+}
 /* ── Responsive ─────────────────────────────────────────────────────────── */
 @media (max-width: 45rem) {
   .overlay {
@@ -3010,6 +3442,20 @@ h4 {
   }
   .kv-row .input:first-child {
     grid-column: 1 / -1;
+  }
+  .backup-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-2);
+  }
+  .backup-settings-block {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-2);
+  }
+  .backup-settings-label {
+    padding-top: 0;
+  }
+  .backup-settings-label:not(:first-child) {
+    margin-top: var(--s-2);
   }
 }
 /* ── Deploy modal ───────────────────────────────────────────────────────────

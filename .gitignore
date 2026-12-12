@@ -31,6 +31,8 @@ tools/release/config.json
 .claude
 
 data/*.db*
+# Default backup folder next to the database in development.
+data/backups/
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
