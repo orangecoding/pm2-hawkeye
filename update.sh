@@ -28,6 +28,10 @@ die()     { echo -e "${RED}[update] ERROR:${NC} $*" >&2; exit 1; }
 
 # ── 1. Pull latest changes ────────────────────────────────────────────────────
 info "Pulling latest changes..."
+# public/ is build output that step 3 writes again. The build bakes the
+# version into the bundles, so a commit whose bundles were built before its
+# version bump leaves them changed here; that must not block the next update.
+git checkout -- public/
 if ! git diff --quiet || ! git diff --cached --quiet; then
     die "Working directory has uncommitted changes. Commit or stash them first."
 fi

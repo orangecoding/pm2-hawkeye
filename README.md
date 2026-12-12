@@ -170,12 +170,12 @@ pm2 save
 
 It will:
 
-1. Pull the latest commits from upstream (fast-forward only - aborts if there are local changes)
+1. Pull the latest commits from upstream (fast-forward only - aborts if there are local changes; the build output in `public/` is reset first, since step 3 writes it again)
 2. Install or update Node.js dependencies
 3. Rebuild the frontend bundle
 4. Restart the `pm2-hawkeye` process under PM2 (if running)
 
-Make the script executable once before first use:
+It needs a git checkout of the repository. Make the script executable once before first use:
 
 ```bash
 chmod +x update.sh
