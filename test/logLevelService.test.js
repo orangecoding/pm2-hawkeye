@@ -109,6 +109,31 @@ describe('Log Level Service (logLevelService.js)', () => {
     });
   });
 
+  describe('setLevels', () => {
+    it('should send the level to every instance and answer with one that reported back', async () => {
+      const sent = [];
+      const channel = createLogLevelChannel(
+        async (pmId) => {
+          sent.push(pmId);
+        },
+        { ackTimeoutMs: 20 },
+      );
+
+      const answer = channel.setLevels([1, 2], 'debug');
+      channel.handleAck({ process: { pm_id: 2 }, data: { level: 'debug' } });
+
+      const result = await answer;
+      expect(sent).to.deep.equal([1, 2]);
+      expect(result.ok).to.be.true;
+      expect(result.level).to.equal('debug');
+    });
+
+    it("should answer with the first instance's outcome when none reported back", async () => {
+      const channel = createLogLevelChannel(async () => {}, { ackTimeoutMs: 20 });
+      expect(await channel.setLevels([1, 2], 'debug')).to.deep.equal({ ok: false, reason: 'no-ack' });
+    });
+  });
+
   describe('queryLevel', () => {
     it('should send no level so the process only reports its current one', async () => {
       const sent = [];

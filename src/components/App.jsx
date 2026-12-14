@@ -35,18 +35,7 @@ import { PREFERENCE_KEYS, readPreference, writePreference } from '../services/pr
 import { IconContext, ICON_DEFAULTS, Eye, GearSix, List, Plus, SidebarSimple, SignOut } from './Icon.jsx';
 
 /**
- * Key that identifies a process row: its pm_id, or its name for an orphan,
- * which has no pm_id.
- *
- * @param {{ id: number|null, name: string }} item
- * @returns {number|string}
- */
-function processKey(item) {
-  return item.id ?? item.name;
-}
-
-/**
- * Keep the current process selection while the process is still in the list,
+ * Keep the current process selection while the app is still in the list,
  * otherwise fall back to the Host page (null).
  *
  * Deployment keys are left alone here: they are checked against the
@@ -59,7 +48,7 @@ function processKey(item) {
  */
 function keepSelection(items, prev) {
   if (prev == null || deploymentIdFromKey(prev) || isViewKey(prev)) return prev;
-  return items.some((item) => String(processKey(item)) === String(prev)) ? prev : null;
+  return items.some((item) => item.name === String(prev)) ? prev : null;
 }
 
 /**
@@ -99,11 +88,12 @@ export default function App() {
   const [csrfToken, setCsrfToken] = useState(null);
   const [processes, setProcesses] = useState([]);
   /**
-   * What the content area shows: null for the Host page, a pm_id (or the name
-   * of an orphan) for a process, `deployment:<id>` for a deployment without
-   * a PM2 process, or SQL_EXPLORER_KEY.
+   * What the content area shows: null for the Host page, the PM2 name of an
+   * app (every instance of it) or of an orphan, `deployment:<id>` for a
+   * deployment without a PM2 process, or SQL_EXPLORER_KEY. A name, not a
+   * pm_id, so the page stays on the app when PM2 replaces its processes.
    *
-   * @type {[number|string|null, React.Dispatch<number|string|null>]}
+   * @type {[string|null, React.Dispatch<string|null>]}
    */
   const [selection, setSelection] = useState(null);
   const [details, setDetails] = useState(null);
@@ -365,9 +355,9 @@ export default function App() {
     };
   }, [loadDeployments]);
 
-  // Derived: the full process object for the current selection (handles orphans with id=null).
+  // Derived: the process list item of the selected app (or orphan).
   const selectedProcess = useMemo(
-    () => processes.find((item) => String(processKey(item)) === String(selectedProcessId)) || null,
+    () => processes.find((item) => item.name === selectedProcessId) || null,
     [processes, selectedProcessId],
   );
 
@@ -424,8 +414,7 @@ export default function App() {
       select(null);
       return;
     }
-    const proc = processes.find((p) => p.name === deployment.pm2_name);
-    if (proc) select(processKey(proc), 'deploy');
+    if (processes.some((p) => p.name === deployment.pm2_name)) select(deployment.pm2_name, 'deploy');
   }, [selectedDeploymentId, deployments, deploymentsLoaded, processes, select]);
 
   /** Everything the Overview lists under Needs attention, also counted in the sidebar. */
@@ -560,7 +549,10 @@ export default function App() {
     });
   }, []);
 
-  // Select again after reconnecting so the server resumes the current stream.
+  // Select again after reconnecting so the server resumes the current stream,
+  // and when an orphan runs again under its name: the server streams nothing
+  // for an app PM2 does not run.
+  const isSelectedOrphan = selectedProcess?.isOrphan ?? false;
   useEffect(() => {
     const ws = wsRef.current;
     if (!wsConnected || ws?.readyState !== WebSocket.OPEN) return;
@@ -569,7 +561,7 @@ export default function App() {
         ? { type: 'deselect' }
         : { type: 'select', data: { processId: String(selectedProcessId) } };
     ws.send(JSON.stringify(message));
-  }, [selectedProcessId, wsConnected]);
+  }, [selectedProcessId, isSelectedOrphan, wsConnected]);
 
   // Poll metrics every 20 s (matching the scheduler interval) so the charts
   // update in real time without requiring a page refresh.
@@ -752,8 +744,8 @@ export default function App() {
   const openDeployment = useCallback(
     (deploymentId) => {
       const deployment = deployments.find((d) => d.id === deploymentId);
-      const proc = deployment && processes.find((p) => p.name === deployment.pm2_name);
-      select(proc ? processKey(proc) : deploymentKey(deploymentId), 'deploy');
+      const hasProcess = deployment && processes.some((p) => p.name === deployment.pm2_name);
+      select(hasProcess ? deployment.pm2_name : deploymentKey(deploymentId), 'deploy');
     },
     [deployments, processes, select],
   );
@@ -1181,7 +1173,6 @@ export default function App() {
     [csrfToken, selectedProcessId, refreshCsrf],
   );
 
-  const isSelectedOrphan = selectedProcess?.isOrphan ?? false;
   /** Deployment shown in the Deploy tab or on the offline deployment page. */
   const shownDeployment = selectedOfflineDeployment ?? (isSelectedOrphan ? null : selectedDeployment);
   const shownRun = shownDeployment ? deployRuns[shownDeployment.id] : undefined;
@@ -1312,7 +1303,12 @@ export default function App() {
               hostSamples={hostMetrics}
               isMonitored={isSelectedMonitored}
               metricsRetentionMs={appConfig?.metricsRetentionMs}
-              memoryLimit={selectedDeployment?.pm2_options?.max_memory_restart}
+              memoryLimit={
+                // PM2 applies the limit to each instance, not to the summed chart.
+                (selectedProcess.instances?.length ?? 1) > 1
+                  ? null
+                  : selectedDeployment?.pm2_options?.max_memory_restart
+              }
               deploys={selectedDeployment ? (selectedDeployment.deploys ?? []) : null}
               onEnableMonitoring={() => onToggleMonitoring(selectedProcess.name, false)}
               onShowHost={showHost}

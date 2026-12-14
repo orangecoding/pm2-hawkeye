@@ -11,8 +11,10 @@ import { deployTrigger, versionLabel } from '../services/deployment.js';
 import {
   formatAgo,
   formatBytes,
+  formatDate,
   formatDateTime,
   formatMetricValue,
+  formatRelativeTime,
   formatShortDuration,
   parseMemorySize,
 } from '../services/format.js';
@@ -132,6 +134,78 @@ function ProcessChartCard({ id, label, value, peak, series, children }) {
 }
 
 /**
+ * The instances of a cluster app with their live numbers, one row each, so
+ * the app's summed CPU and memory can be told apart and an errored or
+ * restarting instance stands out. The header's `instances` readout scrolls
+ * here.
+ *
+ * @param {{ instances: { id: number, pid: number|null, status: string, cpu: number, memory: number,
+ *   restarts: number, uptime: number|null }[] }} props - From the live details, in pm_id order.
+ */
+function InstancesTable({ instances }) {
+  return (
+    <div className="chart-card instances-card" id="metric-instances">
+      <div className="chart-card-head">
+        <span className="chart-card-label">Instances</span>
+        <span className="hint">Live, every 3 s</span>
+      </div>
+      <table className="instances-table">
+        <thead>
+          <tr>
+            <th scope="col">Instance</th>
+            <th scope="col">Status</th>
+            <th scope="col" className="instances-num">
+              PID
+            </th>
+            <th scope="col" className="instances-num">
+              CPU
+            </th>
+            <th scope="col" className="instances-num">
+              Memory
+            </th>
+            <th scope="col" className="instances-num">
+              Restarts
+            </th>
+            <th scope="col" className="instances-num">
+              Uptime
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {instances.map((instance) => {
+            const status = String(instance.status ?? '').toLowerCase();
+            const online = status === 'online';
+            return (
+              <tr key={instance.id}>
+                <td className="num">#{instance.id}</td>
+                <td>
+                  <span className="instances-status">
+                    <span className="status-dot" data-status={status} />
+                    <span className="status-text" data-status={status}>
+                      {status}
+                    </span>
+                  </span>
+                </td>
+                <td className="num instances-num">{online && instance.pid != null ? instance.pid : '---'}</td>
+                <td className="num instances-num">{online ? `${instance.cpu}%` : '---'}</td>
+                <td className="num instances-num">{online ? formatBytes(instance.memory) : '---'}</td>
+                <td className="num instances-num">{instance.restarts}</td>
+                <td
+                  className="num instances-num"
+                  title={online && instance.uptime ? `Started ${formatDate(instance.uptime)}` : undefined}
+                >
+                  {online && instance.uptime ? formatRelativeTime(instance.uptime) : '---'}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/**
  * The last deploys of a process on a horizontal line, oldest left, the live
  * one right: version and commit, when, and whether the branch watcher or a
  * person started it.
@@ -199,7 +273,9 @@ function DeployTimeline({ deploys, now }) {
 /**
  * Metrics tab: the process's CPU and memory, its last deploys when Hawkeye
  * deployed it, then one small chart per application metric it reports
- * through tx2 or @pm2/io.
+ * through tx2 or @pm2/io. For an app with several instances (cluster mode)
+ * the charts show the app as a whole (sums, application metrics combined as
+ * each one declares) and a table above them lists every instance live.
  *
  * Deploys are marked on the CPU chart as vertical lines with their version.
  *
@@ -219,7 +295,8 @@ function DeployTimeline({ deploys, now }) {
  *   onEnableMonitoring: () => void,
  *   onShowHost: () => void,
  * }} props - `memoryLimit` is the deployment's `max_memory_restart`, drawn
- *   as a threshold on the memory chart. `deploys` is the deploy history of
+ *   as a threshold on the memory chart (a limit per instance, so the caller
+ *   leaves it out for an app with several). `deploys` is the deploy history of
  *   the process's deployment, newest first, or null when Hawkeye did not
  *   deploy it (then there is no deploy tile).
  */
@@ -237,6 +314,8 @@ export default function MetricsPanel({
   onShowHost,
 }) {
   const pct = (v) => `${Math.round(v * 10) / 10}%`;
+  const instances = details?.process?.instances ?? [];
+  const several = instances.length > 1;
   const windowLabel = formatShortDuration(metricsRetentionMs);
   const now = Date.now();
   const appMetrics = mergeAppMetrics(details?.customMetrics ?? [], customMetricsHistory, now);
@@ -289,9 +368,10 @@ export default function MetricsPanel({
       <section className="metrics-section" aria-labelledby="metrics-process">
         <div className="section-head">
           <h2 id="metrics-process" className="card-title">
-            This process
+            {several ? 'This app' : 'This process'}
           </h2>
           <span className="hint">
+            {several && `CPU and memory are the sums over its ${instances.length} instances. `}
             {isMonitored ? `Sampled every 20 s, kept for ${windowLabel}.` : 'Live values only.'} Hover a chart for exact
             values.
           </span>
@@ -307,6 +387,7 @@ export default function MetricsPanel({
         )}
 
         <div className="metrics-grid">
+          {several && <InstancesTable instances={instances} />}
           <ProcessChartCard
             id="metric-cpu"
             label="CPU"

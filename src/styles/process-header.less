@@ -120,7 +120,7 @@
   white-space: nowrap;
 }
 
-/* cpu and mem are shortcuts into the Metrics tab, so they are real buttons.
+/* cpu, mem and instances are shortcuts into the Metrics tab, so they are real buttons.
    They must not read as buttons: same type, one quiet hover cue. */
 .stat-strip-item--link {
   appearance: none;
@@ -151,6 +151,11 @@
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--text-dim);
+
+  // How many instances of a cluster app run, while not all of them do.
+  [data-tone='warning'] > & {
+    color: var(--warning);
+  }
 }
 
 // Stands in for the stat strip while there are no numbers to show: before the

@@ -87,7 +87,7 @@ function HostCard({ label, color, samples, current, sub, windowLabel }) {
  *   hostCurrent: { cpu: number|null, ram: number|null, disk: number|null,
  *     ramUsed?: number|null, ramTotal?: number|null, diskUsed?: number|null, diskTotal?: number|null } | null,
  *   metricsRetentionMs?: number,
- *   onOpenLogs: (processKey: number|string) => void,
+ *   onOpenLogs: (processKey: string) => void,
  *   onOpenDeployment: (deploymentId: string) => void,
  *   onShowHost: () => void,
  *   systemSnapshot: object|null,
@@ -127,7 +127,7 @@ export default function Overview({
   /**
    * Run the action of an attention row.
    *
-   * @param {{ kind: string, processKey?: number|string, deploymentId?: string }} action
+   * @param {{ kind: string, processKey?: string, deploymentId?: string }} action
    */
   const act = (action) => {
     if (action.kind === 'logs') onOpenLogs(action.processKey);
@@ -243,7 +243,7 @@ export default function Overview({
           paused={systemPaused}
           onTogglePause={onToggleSystemPause}
           onSignal={onSignalProcess}
-          onOpenProcess={(pmId) => onOpenLogs(pmId)}
+          onOpenProcess={(pm2Name) => onOpenLogs(pm2Name)}
         />
       </section>
     </div>

@@ -5,7 +5,14 @@
 
 import React, { cloneElement, isValidElement, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { fetchJson, fetchWithCsrf } from '../services/api.js';
-import { deriveAppName, normalizePm2Number, planDeploy, pm2Summary } from '../services/deployment.js';
+import {
+  deriveAppName,
+  isClusterMode,
+  MAX_CLUSTER_INSTANCES,
+  normalizePm2Number,
+  planDeploy,
+  pm2Summary,
+} from '../services/deployment.js';
 import { useDialogFocus } from '../services/dialog.js';
 import KeyValueList from './KeyValueList.jsx';
 import { StepList } from './DeployPanel.jsx';
@@ -13,6 +20,9 @@ import { ArrowClockwise, CaretRight, RocketLaunch, WarningCircle, X } from './Ic
 
 /** Default branch-watch poll interval in minutes, mirroring the backend default. */
 const DEFAULT_WATCH_INTERVAL_MINUTES = 5;
+
+/** Instances the form suggests when cluster mode is switched on. */
+const DEFAULT_CLUSTER_INSTANCES = 2;
 
 /**
  * Default values for pm2Options fields shown in the form.
@@ -313,6 +323,14 @@ export default function DeployModal({
   const [error, setError] = useState('');
 
   const setOpt = (key, val) => setPm2Opts((prev) => ({ ...prev, [key]: val }));
+  const clusterMode = isClusterMode(pm2Opts);
+  /** Cluster mode on: several instances; off: one fork process, the only count fork mode allows. */
+  const setClusterMode = (on) =>
+    setPm2Opts((prev) => ({
+      ...prev,
+      exec_mode: on ? 'cluster' : 'fork',
+      instances: on ? DEFAULT_CLUSTER_INSTANCES : 1,
+    }));
 
   const addEnvVar = () => setEnvVars((prev) => [...prev, { key: '', value: '' }]);
   const removeEnvVar = (i) => setEnvVars((prev) => prev.filter((_, idx) => idx !== i));
@@ -343,9 +361,12 @@ export default function DeployModal({
     for (const { key, value } of envVars) {
       if (key.trim()) envVarsObj[key.trim()] = value;
     }
+    // Fork mode runs one instance, whatever an older record stored.
+    const cluster = isClusterMode(pm2Opts);
     const pm2Options = {
       ...pm2Opts,
-      instances: normalizePm2Number(pm2Opts.instances, 1),
+      exec_mode: cluster ? 'cluster' : 'fork',
+      instances: cluster ? normalizePm2Number(pm2Opts.instances, 1) : 1,
       max_restarts: normalizePm2Number(pm2Opts.max_restarts, 10),
       restart_delay: normalizePm2Number(pm2Opts.restart_delay, 0),
       kill_timeout: normalizePm2Number(pm2Opts.kill_timeout, 1600),
@@ -748,7 +769,11 @@ export default function DeployModal({
 
                 <Option
                   title="How PM2 runs it"
-                  summary={`${pm2Opts.exec_mode}, ${pm2Opts.instances} instance${Number(pm2Opts.instances) === 1 ? '' : 's'}`}
+                  summary={
+                    clusterMode
+                      ? `Cluster mode, ${pm2Opts.instances} instance${Number(pm2Opts.instances) === 1 ? '' : 's'}`
+                      : 'One process'
+                  }
                 >
                   <div className="deploy-grid">
                     <Field label="Interpreter" hint="Leave as node for standard Node.js.">
@@ -779,27 +804,29 @@ export default function DeployModal({
                       onChange={(e) => setOpt('args', e.target.value)}
                     />
                   </Field>
-                  <div className="deploy-grid">
-                    <Field label="Exec mode" hint="Cluster spawns several workers sharing one port.">
-                      <select
-                        className="select"
-                        value={pm2Opts.exec_mode}
-                        onChange={(e) => setOpt('exec_mode', e.target.value)}
-                      >
-                        <option value="fork">fork</option>
-                        <option value="cluster">cluster</option>
-                      </select>
-                    </Field>
-                    <Field label="Instances" hint="Use -1 for one per CPU core. Above 1 needs cluster mode.">
+                  <Toggle
+                    label="Cluster mode"
+                    hint="PM2 runs several instances of the app that share its port. Deploys and restarts reload them one by one, so the app stays reachable. Node.js apps only. Switching the mode on or off restarts the app once."
+                    checked={clusterMode}
+                    onChange={setClusterMode}
+                  />
+                  {clusterMode && (
+                    <Field
+                      label="Instances"
+                      hint={`Between 1 and ${MAX_CLUSTER_INSTANCES}. Each instance is a full copy of the app, with its own memory.`}
+                    >
                       <input
                         className="input"
                         type="number"
-                        min="-1"
+                        min="1"
+                        max={MAX_CLUSTER_INSTANCES}
+                        step="1"
+                        required
                         value={pm2Opts.instances}
                         onChange={(e) => setOpt('instances', e.target.value)}
                       />
                     </Field>
-                  </div>
+                  )}
                   <Toggle
                     label="Source map support"
                     hint="Stack traces from transpiled code point at the original source lines."

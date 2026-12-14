@@ -1580,6 +1580,17 @@ h4 {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.process-item-instances {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.6875rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+.process-item-instances[data-degraded='true'] {
+  color: var(--warning);
+}
 .process-item-deployed {
   display: flex;
   align-items: center;
@@ -2972,7 +2983,7 @@ h4 {
   gap: var(--s-2);
   white-space: nowrap;
 }
-/* cpu and mem are shortcuts into the Metrics tab, so they are real buttons.
+/* cpu, mem and instances are shortcuts into the Metrics tab, so they are real buttons.
    They must not read as buttons: same type, one quiet hover cue. */
 .stat-strip-item--link {
   appearance: none;
@@ -2999,6 +3010,9 @@ h4 {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--text-dim);
+}
+[data-tone='warning'] > .stat-strip-value {
+  color: var(--warning);
 }
 .stat-strip-empty {
   margin: 0;
@@ -3588,6 +3602,49 @@ h4 {
   margin: 0;
   font-size: 0.75rem;
   color: var(--muted);
+}
+/* ── Instances ──────────────────────────────────────────────────────────────
+   The instances of a cluster app above its charts, one row each, live. Spans
+   the whole row of the metrics grid, like the deploy timeline.
+   ───────────────────────────────────────────────────────────────────────── */
+.instances-card {
+  grid-column: 1 / -1;
+  overflow-x: auto;
+}
+.instances-table {
+  width: 100%;
+  margin-top: var(--s-3);
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+.instances-table th {
+  padding: var(--s-1) var(--s-3) var(--s-2);
+  border-bottom: 0.0625rem solid var(--border);
+  color: var(--muted);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+.instances-table td {
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 0.0625rem solid var(--border);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.instances-table th:first-child,
+.instances-table td:first-child {
+  padding-left: 0;
+}
+.instances-table tr:last-child td {
+  border-bottom: 0;
+}
+.instances-table .instances-num {
+  text-align: right;
+}
+.instances-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
 }
 /* ── Manage panel ───────────────────────────────────────────────────────────
    The single home for every function that changes a process: history,

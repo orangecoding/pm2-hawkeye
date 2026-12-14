@@ -264,6 +264,21 @@
   white-space: nowrap;
 }
 
+// The number of instances of a cluster app, which gets one row for all of
+// them. Amber when only some of them run.
+.process-item-instances {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.6875rem;
+  font-weight: 400;
+  color: var(--muted);
+
+  &[data-degraded='true'] {
+    color: var(--warning);
+  }
+}
+
 // Marks processes Hawkeye deployed, so they are distinguishable from ones
 // started by hand on the command line, and names the version that is live.
 // The name gives way first: the version never shrinks.

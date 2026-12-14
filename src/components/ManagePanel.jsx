@@ -191,6 +191,9 @@ export default function ManagePanel({
   onRemoveOrphan,
 }) {
   const name = selectedProcess.name;
+  /** Instances of a cluster app; one for every other process, none for an orphan. */
+  const instanceCount = selectedProcess.instances?.length ?? 1;
+  const several = instanceCount > 1;
   const isOrphan = selectedProcess.isOrphan ?? false;
   const alertsEnabled = selectedProcess.alertsEnabled !== false;
   const statusLower = String(selectedProcess.status ?? '').toLowerCase();
@@ -285,7 +288,11 @@ export default function ManagePanel({
         <Card
           id="manage-level"
           title="Log level"
-          hint="Changes how much the running process logs, without restarting it. It applies to this instance only and is gone as soon as the process restarts."
+          hint={
+            several
+              ? 'Changes how much every running instance logs, without restarting them. It is gone as soon as an instance restarts, for that instance.'
+              : 'Changes how much the running process logs, without restarting it. It is gone as soon as the process restarts.'
+          }
         >
           <div className="card-row">
             <div className="card-row-text card-row-text--narrow">
@@ -319,7 +326,11 @@ export default function ManagePanel({
       )}
 
       {actions.length > 0 && (
-        <Card id="manage-actions" title="Custom actions" hint={`Registered by ${name} with PM2 through axm_actions.`}>
+        <Card
+          id="manage-actions"
+          title="Custom actions"
+          hint={`Registered by ${name} with PM2 through axm_actions.${several ? ' An action runs on every running instance.' : ''}`}
+        >
           <Actions
             actions={actions}
             selectedProcessId={selectedProcessId}
@@ -362,7 +373,7 @@ export default function ManagePanel({
             {isStopped ? (
               <ConfirmButton
                 label="Delete"
-                question={`Delete ${name}?`}
+                question={several ? `Delete all ${instanceCount} instances of ${name}?` : `Delete ${name}?`}
                 variant="danger"
                 choices={
                   hasDeployment

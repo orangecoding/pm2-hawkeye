@@ -19,6 +19,20 @@ export function normalizePm2Number(value, fallback) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+/** Most instances a deployment runs in cluster mode, as the server allows (deploymentOperations.js). */
+export const MAX_CLUSTER_INSTANCES = 10;
+
+/**
+ * True when PM2 runs the deployment in cluster mode. Deploys, restarts and
+ * rollbacks then reload its instances one by one instead of restarting it.
+ *
+ * @param {object} [pm2Options] - Stored or form `pm2_options`.
+ * @returns {boolean}
+ */
+export function isClusterMode(pm2Options) {
+  return String(pm2Options?.exec_mode ?? '').replace(/_mode$/, '') === 'cluster';
+}
+
 /** Prefix of a selection key that points at a deployment instead of a process. */
 const DEPLOYMENT_KEY_PREFIX = 'deployment:';
 
@@ -244,7 +258,7 @@ export function planDeploy(deployment, { firstDeploy, startsProcess = firstDeplo
     { stage: 'post_setup', title: 'Post-setup script', skipped: !post, code: post, command: scriptHeadline(post) },
     {
       stage: 'start',
-      title: startsProcess ? 'Start in PM2' : 'Switch and restart in PM2',
+      title: startsProcess ? 'Start in PM2' : `Switch and ${restartWord(deployment)} in PM2`,
       skipped: false,
       code: start,
       command: start,
@@ -254,10 +268,26 @@ export function planDeploy(deployment, { firstDeploy, startsProcess = firstDeplo
 }
 
 /**
+ * What PM2 does with the running app in a deploy, restart or rollback:
+ * cluster instances are reloaded one by one, a fork process restarts.
+ *
+ * @param {{ pm2_options?: object }} deployment
+ * @returns {'reload' | 'restart'}
+ */
+function restartWord(deployment) {
+  return isClusterMode(deployment.pm2_options) ? 'reload' : 'restart';
+}
+
+/** The text with its first letter in upper case. */
+function capitalize(text) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
  * The steps of a rollback to an earlier release. Mirrors `runRollback` in
  * lib/service/deployRunner.js.
  *
- * @param {{ health_url?: string|null }} deployment
+ * @param {{ health_url?: string|null, start_script?: string, pm2_options?: object }} deployment
  * @param {string} [release] - Name of the release it goes back to.
  * @returns {{ stage: string, title: string, skipped: boolean, code: string, command: string }[]}
  */
@@ -270,7 +300,13 @@ export function planRollback(deployment, release) {
       code: release ?? '',
       command: release ?? 'The release before the live one',
     },
-    { stage: 'start', title: 'Restart in PM2', skipped: false, code: '', command: deployment.start_script ?? '' },
+    {
+      stage: 'start',
+      title: `${capitalize(restartWord(deployment))} in PM2`,
+      skipped: false,
+      code: '',
+      command: deployment.start_script ?? '',
+    },
     healthStep(deployment),
   ];
 }
@@ -280,14 +316,14 @@ export function planRollback(deployment, release) {
  * PM2 options), without clone and build. Mirrors `runRestart` in
  * lib/service/deployRunner.js.
  *
- * @param {{ start_script?: string, health_url?: string|null }} deployment
+ * @param {{ start_script?: string, health_url?: string|null, pm2_options?: object }} deployment
  * @returns {{ stage: string, title: string, skipped: boolean, code: string, command: string }[]}
  */
 export function planRestart(deployment) {
   return [
     {
       stage: 'restart',
-      title: 'Restart in PM2 with the saved settings',
+      title: `${capitalize(restartWord(deployment))} in PM2 with the saved settings`,
       skipped: false,
       code: '',
       command: deployment.start_script ?? '',

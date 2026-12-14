@@ -254,3 +254,56 @@
   font-size: 0.75rem;
   color: var(--muted);
 }
+
+/* ── Instances ──────────────────────────────────────────────────────────────
+   The instances of a cluster app above its charts, one row each, live. Spans
+   the whole row of the metrics grid, like the deploy timeline.
+   ───────────────────────────────────────────────────────────────────────── */
+
+.instances-card {
+  grid-column: 1 / -1;
+  overflow-x: auto;
+}
+
+.instances-table {
+  width: 100%;
+  margin-top: var(--s-3);
+  border-collapse: collapse;
+  font-size: 0.75rem;
+
+  th {
+    padding: var(--s-1) var(--s-3) var(--s-2);
+    border-bottom: 0.0625rem solid var(--border);
+    color: var(--muted);
+    font-weight: 600;
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  td {
+    padding: var(--s-2) var(--s-3);
+    border-bottom: 0.0625rem solid var(--border);
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+
+  th:first-child,
+  td:first-child {
+    padding-left: 0;
+  }
+
+  tr:last-child td {
+    border-bottom: 0;
+  }
+
+  // On th and td alike, so a header lines up with its figures.
+  .instances-num {
+    text-align: right;
+  }
+}
+
+.instances-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}

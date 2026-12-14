@@ -45,7 +45,7 @@ const KIND_TAGS = {
  *   sent: string|undefined,
  *   ownUser: string,
  *   onSignal: (proc: object, signal: 'SIGTERM'|'SIGKILL') => Promise<void>,
- *   onOpenProcess: (pmId: number) => void,
+ *   onOpenProcess: (pm2Name: string) => void,
  * }} props - `sent` is the signal sent to this process from this page, if any.
  */
 function ProcessRow({ proc, sent, ownUser, onSignal, onOpenProcess }) {
@@ -78,7 +78,7 @@ function ProcessRow({ proc, sent, ownUser, onSignal, onOpenProcess }) {
               type="button"
               className="tag sysproc-tag-link"
               title={`Open ${proc.pm2.name}`}
-              onClick={() => onOpenProcess(proc.pm2.id)}
+              onClick={() => onOpenProcess(proc.pm2.name)}
             >
               PM2 · {proc.pm2.name}
             </button>
@@ -127,7 +127,7 @@ function ProcessRow({ proc, sent, ownUser, onSignal, onOpenProcess }) {
  *   paused: boolean,
  *   onTogglePause: () => void,
  *   onSignal: (proc: object, signal: 'SIGTERM'|'SIGKILL') => Promise<void>,
- *   onOpenProcess: (pmId: number) => void,
+ *   onOpenProcess: (pm2Name: string) => void,
  * }} props - `snapshot` is null until the first list arrived. `onSignal`
  *   resolves once the signal was sent and rejects when it was refused.
  */

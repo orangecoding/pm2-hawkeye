@@ -63,6 +63,17 @@ per-process function lives in exactly one of them.
 | **Deploy** | Only for processes PM2-Hawkeye deployed: the saved configuration, Redeploy now, Edit configuration, and the live progress of a running deploy |
 | **Manage** | Monitoring, per-process alerts, log level, custom actions, delete |
 
+An app PM2 runs in cluster mode is one entry in the sidebar, however many
+instances it has: `×3` next to its name says how many, `2/3` in amber that only
+some of them run. Its page treats the instances as one app. CPU, memory and
+restarts are their sums, its tx2 / @pm2/io metrics are combined the way each
+metric declares (`agg_type`: sum, average, min or max, the average when it
+names none), the Logs tab merges the output of every instance, and the Metrics
+tab lists each instance live (pid, CPU, memory, restarts, uptime) above the
+charts. Restart, Stop/Start, the log level, custom actions and Delete act on
+every instance; Restart goes through them one after another, so the others keep
+answering.
+
 Restart and Stop/Start sit in the process header, alongside a live strip of CPU,
 memory, restart count, and uptime that stays visible on every tab. The cpu and
 mem readouts there are shortcuts: clicking one opens the Metrics tab scrolled to
@@ -385,8 +396,9 @@ requests.mark();
 ## Runtime log level
 
 The **Manage** tab can raise or lower the log level of a running process
-without restarting it. The level applies to that instance only: as soon as the
-process restarts it is back to whatever the application boots with.
+without restarting it, for a cluster app on every running instance at once.
+The level lives in the process only: as soon as an instance restarts it is back
+to whatever the application boots with.
 
 Node has no log level that can be changed from outside a process, so the
 application has to listen. PM2 opens an IPC channel to every Node process it
@@ -590,8 +602,8 @@ The form closes once the deployment has started, and the new app's page shows ea
 | Setup scripts | Pre-setup script | Shell script that runs in `DEPLOY_BASE_DIR` before cloning. Use it to check requirements or install OS packages. |
 | Setup scripts | Post-setup script | Shell script that runs in the new release after the build. Use it for migrations, file permission fixes, etc. |
 | How PM2 runs it | Interpreter | Node.js interpreter path. Leave as `node` for the system default. |
-| How PM2 runs it | Exec mode | `fork` (single process) or `cluster` (multiple workers). |
-| How PM2 runs it | Instances | Number of cluster workers. Set `-1` to use all CPU cores. |
+| How PM2 runs it | Cluster mode | Off: one process (PM2 fork mode). On: PM2 cluster mode, several instances of a Node.js app sharing its port. See [Cluster mode](#cluster-mode). |
+| How PM2 runs it | Instances | Shown with cluster mode on: how many instances run, 1 to 10. |
 
 Two further groups cover crash recovery (auto-restart, memory limits, scheduled restarts, ready signals) and logging and file watching.
 
@@ -632,6 +644,10 @@ Apps deployed by an older version of PM2-Hawkeye still have a plain folder at `D
 **Roll back** in the Releases card (or the `rollback_deployment` MCP tool) switches the link to an earlier release, restarts the app and runs the same health check. If that release is not healthy either, the one that was live goes back. Until the branch gets a new commit, the branch watcher leaves the rolled-back commit alone.
 
 Deleting a process together with its deployment removes the link, all its releases and its shared paths.
+
+#### Cluster mode
+
+With **Cluster mode** on, PM2 runs the app as 1 to 10 instances that share one port. Deploys, **Save and restart** and rollbacks then reload the app instead of restarting it: PM2 starts a new instance for each running one and stops the old one only once the new one listens (or sent `ready`, with the ready signal on; or after the listen timeout), so the app keeps answering during a deploy. A changed number of instances is applied after the reload. PM2 cannot switch a running app between fork and cluster mode, so the first deploy or restart after turning the mode on or off deletes the process and starts it again; the app is down for that moment. Every instance is a separate process: timers, in-memory state and anything else the app does on its own run once per instance. PM2-Hawkeye still shows the app as one entry, see [How the dashboard is laid out](#how-the-dashboard-is-laid-out) for how its instances add up.
 
 Deployments without a PM2 process are listed under **Not running** in the sidebar, tagged **Deploy failed** (the first deploy never finished), **Deploying**, or **Not in PM2** (it ran before, but the process was deleted from PM2). Selecting one opens its own page with **Deploy again**, **Edit configuration**, and **Delete deployment**.
 
@@ -812,7 +828,7 @@ Read tools are on by default. Write and destructive tools are off until you turn
 
 | Tool | Kind | What it does |
 |---|---|---|
-| `list_processes` | read | Every PM2 process with status, CPU, memory, uptime, restarts, plus host CPU/RAM/disk |
+| `list_processes` | read | Every PM2 app with status, CPU, memory, uptime, restarts (a cluster app once, its instances listed in it), plus host CPU/RAM/disk |
 | `get_process` | read | Details and live application metrics of one process |
 | `get_logs` | read | Recent log lines, filterable by level. Stored history (paged) for monitored processes, the PM2 log files otherwise |
 | `get_metrics` | read | CPU, memory and application metric history of a monitored process |
@@ -823,7 +839,7 @@ Read tools are on by default. Write and destructive tools are off until you turn
 | `get_log_level` | read | Current log level of a process that supports it |
 | `list_databases` | read | The SQL Explorer connections (never their passwords), or the databases, tables and columns of one |
 | `query_database` | read | Run a statement that only reads on a SQL Explorer connection. PostgreSQL runs it in a read only transaction |
-| `restart_process`, `stop_process`, `start_process` | write | PM2 lifecycle |
+| `restart_process`, `stop_process`, `start_process` | write | PM2 lifecycle; a name acts on every instance of the app, a pm_id on that one |
 | `set_monitoring` | write | Turn stored logs and metrics on or off |
 | `set_log_level` | write | Change the log level of a running process |
 | `trigger_action` | write | Run a custom action |

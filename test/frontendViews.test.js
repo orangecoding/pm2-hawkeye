@@ -15,6 +15,7 @@ import {
   deriveAppName,
   deriveRunState,
   isFirstDeploy,
+  isClusterMode,
   planRestart,
   planRollback,
   outputTone,
@@ -25,6 +26,7 @@ import {
   versionLabel,
 } from '../src/services/deployment.js';
 import { buildAttentionItems } from '../src/services/attention.js';
+import { countInstances, instancesBadge } from '../src/services/instances.js';
 
 const HOUR = 3_600_000;
 
@@ -254,6 +256,23 @@ describe('frontend view helpers', () => {
       expect(pm2Summary(deployment.pm2_options)).to.equal('fork mode, 1 instance, restarts above 300 MB');
     });
 
+    it('names the PM2 step a reload in cluster mode', () => {
+      const cluster = {
+        repo_url: 'https://example.com/a.git',
+        deploy_path: '/srv/a',
+        start_script: 'index.js',
+        pm2_options: { exec_mode: 'cluster_mode', instances: 3 },
+      };
+      expect(isClusterMode(cluster.pm2_options)).to.equal(true);
+      expect(isClusterMode({ exec_mode: 'fork' })).to.equal(false);
+      expect(isClusterMode(undefined)).to.equal(false);
+      expect(planDeploy(cluster, { firstDeploy: false })[5].title).to.equal('Switch and reload in PM2');
+      expect(planDeploy(cluster, { firstDeploy: true })[5].title).to.equal('Start in PM2');
+      expect(planRollback(cluster)[1].title).to.equal('Reload in PM2');
+      expect(planRestart(cluster)[0].title).to.equal('Reload in PM2 with the saved settings');
+      expect(planRestart({ start_script: 'index.js' })[0].title).to.equal('Restart in PM2 with the saved settings');
+    });
+
     it('maps progress events onto step states', () => {
       const steps = [{ stage: 'clone' }, { stage: 'install' }, { stage: 'build' }, { stage: 'start' }];
       expect(deriveRunState(steps, []).states).to.deep.equal(['pending', 'pending', 'pending', 'pending']);
@@ -365,6 +384,29 @@ describe('frontend view helpers', () => {
     });
   });
 
+  describe('instances of an app', () => {
+    it('counts the instances by state, an orphan has none', () => {
+      const app = { status: 'online', instances: [{ status: 'online' }, { status: 'errored' }, { status: 'online' }] };
+      expect(countInstances(app)).to.deep.equal({ total: 3, online: 2, errored: 1 });
+      expect(countInstances({ status: 'orphan', instances: [] })).to.deep.equal({ total: 0, online: 0, errored: 0 });
+    });
+
+    it('counts an item without an instance list as one instance in its own status', () => {
+      expect(countInstances({ status: 'online' })).to.deep.equal({ total: 1, online: 1, errored: 0 });
+    });
+
+    it('labels several instances, and how many run when not all do', () => {
+      expect(instancesBadge({ total: 1, online: 1 })).to.equal(null);
+      expect(instancesBadge({ total: 3, online: 3 })).to.deep.include({ text: '×3', degraded: false });
+      expect(instancesBadge({ total: 3, online: 2 })).to.deep.equal({
+        text: '2/3',
+        title: '2 of 3 instances running',
+        degraded: true,
+      });
+      expect(instancesBadge({ total: 3, online: 0 })).to.deep.include({ text: '×3', degraded: false });
+    });
+  });
+
   describe('attention items', () => {
     it('lists critical items before warnings and skips stopped processes', () => {
       const items = buildAttentionItems({
@@ -393,7 +435,36 @@ describe('frontend view helpers', () => {
         'api auto-deploy check failed',
       ]);
       expect(items[2].detail).to.equal('421 of 460 GB used on this machine.');
-      expect(items[1].action).to.deep.equal({ label: 'Open logs', kind: 'logs', processKey: 1 });
+      expect(items[1].action).to.deep.equal({ label: 'Open logs', kind: 'logs', processKey: 'worker' });
+    });
+
+    it('lists a cluster app once, as a warning while some instances still run', () => {
+      const instance = (id, status) => ({ id, status });
+      const items = buildAttentionItems({
+        processes: [
+          {
+            name: 'api',
+            status: 'online',
+            instances: [instance(1, 'online'), instance(2, 'errored'), instance(3, 'online')],
+          },
+          {
+            name: 'jobs',
+            status: 'errored',
+            restarts: 30,
+            instances: [instance(4, 'errored'), instance(5, 'errored')],
+          },
+          { name: 'web', status: 'online', instances: [instance(6, 'online'), instance(7, 'online')] },
+        ],
+        offlineDeployments: [],
+        deployments: [],
+        deployRuns: {},
+        hostCurrent: null,
+      });
+      expect(items.map((i) => [i.key, i.level, i.title])).to.deep.equal([
+        ['errored:jobs', 'critical', 'jobs is errored'],
+        ['errored:api', 'warning', 'api: 1 of 3 instances errored'],
+      ]);
+      expect(items[1].action.processKey).to.equal('api');
     });
 
     it('reports a failed or waiting run of this session', () => {

@@ -7,6 +7,7 @@ import React, { useMemo, useState } from 'react';
 import { formatBytes } from '../services/format.js';
 import { deploymentKey, offlineStatus, versionLabel } from '../services/deployment.js';
 import { SQL_EXPLORER_KEY } from '../services/views.js';
+import { countInstances, instancesBadge } from '../services/instances.js';
 import { Cpu, Database, GitBranch, List, MagnifyingGlass, Record } from './Icon.jsx';
 
 /** Tag shown on a not-running process, by PM2 status. */
@@ -27,10 +28,11 @@ const OFFLINE_ROWS = {
 };
 
 /**
- * Sidebar row: state dot, name, for a deployed app its live version, and on
- * the right either the live CPU and memory (running) or a status tag (not
- * running). One button with nothing nested in it, so the whole row is one
- * target.
+ * Sidebar row: state dot, name, for an app with several instances their
+ * number (how many run, when not all do), for a deployed app its live
+ * version, and on the right either the live CPU and memory (running, summed
+ * over the instances) or a status tag (not running). One button with nothing
+ * nested in it, so the whole row is one target.
  *
  * @param {{
  *   rowKey: number|string,
@@ -40,12 +42,14 @@ const OFFLINE_ROWS = {
  *   isSelected: boolean,
  *   isDeployed: boolean,
  *   version?: string|null,
+ *   instances?: { text: string, title: string, degraded: boolean } | null,
  *   meta?: { cpu: number|null, memory: number|null, isMonitored: boolean },
  *   tag?: { label: string, tone: string },
  *   onSelect: (key: number|string) => void,
- * }} props - `version` is the label of the deployed version, see versionLabel.
+ * }} props - `version` is the label of the deployed version, see versionLabel;
+ *   `instances` the badge of instancesBadge.
  */
-function Row({ rowKey, name, dot, isRunning, isSelected, isDeployed, version, meta, tag, onSelect }) {
+function Row({ rowKey, name, dot, isRunning, isSelected, isDeployed, version, instances, meta, tag, onSelect }) {
   return (
     <button
       type="button"
@@ -57,6 +61,16 @@ function Row({ rowKey, name, dot, isRunning, isSelected, isDeployed, version, me
       <span className="status-dot" data-status={dot} />
       <span className="process-item-name">
         <span className="process-item-label">{name}</span>
+        {instances && (
+          <span
+            className="process-item-instances"
+            data-degraded={instances.degraded}
+            title={instances.title}
+            aria-label={instances.title}
+          >
+            {instances.text}
+          </span>
+        )}
         {isDeployed && (
           <span
             className="process-item-deployed"
@@ -109,9 +123,10 @@ function Row({ rowKey, name, dot, isRunning, isSelected, isDeployed, version, me
  *   drawerOpen?: boolean,
  *   collapsed?: boolean,
  *   onExpand?: () => void,
- * }} props - `selection` is null while the Host page shows, a pm_id or orphan
- *   name for a process, a `deployment:<id>` key for an offline deployment, or
- *   SQL_EXPLORER_KEY.
+ * }} props - `processes` has one item per app (all instances of a cluster
+ *   app in one row). `selection` is null while the Host page shows, the PM2
+ *   name of an app (or orphan), a `deployment:<id>` key for an offline
+ *   deployment, or SQL_EXPLORER_KEY.
  *   `deployedVersions` maps the PM2 name of every app Hawkeye deployed to
  *   the label of its live version, null while it is unknown.
  */
@@ -136,14 +151,14 @@ export default function ProcessList({
     const rows = [
       ...processes.map((p) => {
         const status = String(p.status ?? '').toLowerCase();
-        const key = p.id ?? p.name;
         return {
-          key,
+          key: p.name,
           name: p.name,
           dot: status,
           isRunning: status === 'online',
           isDeployed: deployedVersions.has(p.name),
           version: deployedVersions.get(p.name) ?? null,
+          instances: instancesBadge(countInstances(p)),
           meta: { cpu: p.cpu, memory: p.memory, isMonitored: p.isMonitored },
           tag: STATUS_TAGS[status] ?? {
             label: status ? status[0].toUpperCase() + status.slice(1) : 'Unknown',
@@ -169,8 +184,9 @@ export default function ProcessList({
 
   const runningCount = processes.filter((p) => String(p.status ?? '').toLowerCase() === 'online').length;
   const hasBroken =
-    processes.some((p) => STATUS_TAGS[String(p.status ?? '').toLowerCase()]?.tone === 'critical') ||
-    offlineDeployments.some((d) => offlineStatus(d) === 'broken');
+    processes.some(
+      (p) => STATUS_TAGS[String(p.status ?? '').toLowerCase()]?.tone === 'critical' || countInstances(p).errored > 0,
+    ) || offlineDeployments.some((d) => offlineStatus(d) === 'broken');
 
   /**
    * Render one titled group of rows.
@@ -195,6 +211,7 @@ export default function ProcessList({
             isSelected={String(row.key) === selectedStr}
             isDeployed={row.isDeployed}
             version={row.version}
+            instances={row.instances}
             meta={row.isRunning ? row.meta : undefined}
             tag={row.isRunning ? undefined : row.tag}
             onSelect={onSelect}

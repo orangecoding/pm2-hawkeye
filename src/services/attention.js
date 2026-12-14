@@ -6,6 +6,7 @@
 import { formatClock } from './chart.js';
 import { formatBytesOf } from './format.js';
 import { DEPLOY_STAGES, offlineStatus, planDeploy } from './deployment.js';
+import { countInstances } from './instances.js';
 
 /** Host utilisation from which the Overview raises an item. */
 const HOST_CRITICAL_PCT = 90;
@@ -45,10 +46,12 @@ function failedStepTitle(deployment, lines) {
  * act on, critical first, then warnings, each group sorted by name.
  *
  * Stopped processes are deliberately not listed: stopping is something the
- * user did, not something that went wrong.
+ * user did, not something that went wrong. An app with several instances is
+ * one item: critical when none of them runs, a warning when some errored
+ * while the others keep it running.
  *
  * @param {{
- *   processes: { id: number|null, name: string, status: string, restarts?: number }[],
+ *   processes: { name: string, status: string, restarts?: number, instances?: { status: string }[] }[],
  *   offlineDeployments: object[],
  *   deployments: object[],
  *   deployRuns: Record<string, { lines: object[], status: string|null }>,
@@ -56,20 +59,33 @@ function failedStepTitle(deployment, lines) {
  *     ramUsed?: number, ramTotal?: number, diskUsed?: number, diskTotal?: number } | null,
  * }} input
  * @returns {{ key: string, level: 'critical'|'warning', name: string, title: string, detail: string,
- *   action: { label: string, kind: 'logs'|'deployment'|'host', processKey?: number|string, deploymentId?: string } }[]}
+ *   action: { label: string, kind: 'logs'|'deployment'|'host', processKey?: string, deploymentId?: string } }[]}
  */
 export function buildAttentionItems({ processes, offlineDeployments, deployments, deployRuns, hostCurrent }) {
   const items = [];
 
   for (const proc of processes) {
-    if (String(proc.status ?? '').toLowerCase() !== 'errored') continue;
+    const action = { label: 'Open logs', kind: 'logs', processKey: proc.name };
+    if (String(proc.status ?? '').toLowerCase() === 'errored') {
+      items.push({
+        key: `errored:${proc.name}`,
+        level: 'critical',
+        name: proc.name,
+        title: `${proc.name} is errored`,
+        detail: `${proc.restarts ?? 0} restarts. PM2 has stopped restarting it.`,
+        action,
+      });
+      continue;
+    }
+    const { total, errored } = countInstances(proc);
+    if (errored === 0) continue;
     items.push({
       key: `errored:${proc.name}`,
-      level: 'critical',
+      level: 'warning',
       name: proc.name,
-      title: `${proc.name} is errored`,
-      detail: `${proc.restarts ?? 0} restarts. PM2 has stopped restarting it.`,
-      action: { label: 'Open logs', kind: 'logs', processKey: proc.id ?? proc.name },
+      title: `${proc.name}: ${errored} of ${total} instances errored`,
+      detail: 'PM2 has stopped restarting them. The other instances keep the app running.',
+      action,
     });
   }
 

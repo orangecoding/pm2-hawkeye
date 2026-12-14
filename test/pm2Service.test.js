@@ -6,8 +6,16 @@
 import { expect } from 'chai';
 import { strict as assert } from 'node:assert';
 import * as pm2 from '../lib/service/pm2Service.js';
+import pm2Client from 'pm2';
 
 describe('PM2 Service Logic (pm2Service.js)', () => {
+  // startProcess reloads through PM2's private `_startJson` (what the CLI's
+  // startOrReload calls), so a PM2 update that drops it must fail here.
+  it('finds the PM2 calls that deploys reload and scale with', () => {
+    expect(pm2Client._startJson).to.be.a('function');
+    expect(pm2Client.scale).to.be.a('function');
+  });
+
   describe('createConnectionGate', () => {
     it('retries after the initial connection attempt fails', async () => {
       let attempts = 0;
@@ -192,6 +200,150 @@ describe('PM2 Service Logic (pm2Service.js)', () => {
       });
       expect(summary.scriptPath).to.equal('/app/index.js');
       expect(summary.cwd).to.equal('/app');
+    });
+  });
+
+  // ── apps with several instances ──────────────────────────────────────────
+
+  /**
+   * A raw PM2 descriptor of one instance, as `pm2.list()` returns it.
+   *
+   * @param {number} pmId
+   * @param {string} name
+   * @param {{ status?: string, cpu?: number, memory?: number, restarts?: number, uptime?: number, pid?: number, monitor?: object }} [opts]
+   */
+  const instance = (pmId, name, opts = {}) => ({
+    pm_id: pmId,
+    name,
+    pid: opts.pid ?? 1000 + pmId,
+    monit: { cpu: opts.cpu ?? 0, memory: opts.memory ?? 0 },
+    pm2_env: {
+      status: opts.status ?? 'online',
+      exec_mode: 'cluster_mode',
+      restart_time: opts.restarts ?? 0,
+      pm_uptime: opts.uptime ?? 1000,
+      node_version: '24.1.0',
+      axm_monitor: opts.monitor,
+    },
+  });
+
+  describe('matchInstances', () => {
+    const list = [instance(4, 'api'), instance(2, 'api'), instance(3, 'worker'), instance(7, '2')];
+
+    it('reads a pm_id as that one instance', () => {
+      expect(pm2.matchInstances(list, 3).map((p) => p.pm_id)).to.deep.equal([3]);
+      expect(pm2.matchInstances(list, '4').map((p) => p.pm_id)).to.deep.equal([4]);
+    });
+
+    it('reads a name as every instance of the app, in pm_id order', () => {
+      expect(pm2.matchInstances(list, 'api').map((p) => p.pm_id)).to.deep.equal([2, 4]);
+    });
+
+    it('lets a pm_id win over a name that looks the same, as PM2 does', () => {
+      expect(pm2.matchInstances(list, '2').map((p) => p.pm_id)).to.deep.equal([2]);
+    });
+
+    it('finds nothing for an unknown id or name', () => {
+      expect(pm2.matchInstances(list, 'all')).to.deep.equal([]);
+      expect(pm2.matchInstances(list, 99)).to.deep.equal([]);
+    });
+  });
+
+  describe('groupByApp', () => {
+    it('groups instances by name in pm_id order', () => {
+      const apps = pm2.groupByApp([instance(5, 'worker'), instance(3, 'api'), instance(1, 'api')]);
+      expect([...apps.keys()]).to.deep.equal(['api', 'worker']);
+      expect(apps.get('api').map((p) => p.pm_id)).to.deep.equal([1, 3]);
+    });
+  });
+
+  describe('summarizeApp', () => {
+    it('sums CPU, memory and restarts and lists every instance', () => {
+      const app = pm2.summarizeApp([
+        instance(2, 'api', { cpu: 5, memory: 100, restarts: 1, uptime: 3000 }),
+        instance(1, 'api', { cpu: 7, memory: 200, restarts: 2, uptime: 2000 }),
+      ]);
+      expect(app).to.include({ id: 1, name: 'api', status: 'online', cpu: 12, memory: 300, restarts: 3, pid: null });
+      expect(app.uptime).to.equal(3000);
+      expect(app.instances).to.deep.equal([
+        { id: 1, pid: 1001, status: 'online', cpu: 7, memory: 200, restarts: 2, uptime: 2000 },
+        { id: 2, pid: 1002, status: 'online', cpu: 5, memory: 100, restarts: 1, uptime: 3000 },
+      ]);
+    });
+
+    it('rounds the summed CPU to one decimal, as PM2 reports it', () => {
+      const app = pm2.summarizeApp([instance(1, 'api', { cpu: 0.1 }), instance(2, 'api', { cpu: 0.2 })]);
+      expect(app.cpu).to.equal(0.3);
+    });
+
+    it('keeps one process as it was, with a one-entry instance list', () => {
+      const proc = instance(3, 'worker', { cpu: 4, memory: 50 });
+      const app = pm2.summarizeApp([proc]);
+      expect(app).to.deep.include({ ...pm2.normalizeProcessSummary(proc), instances: app.instances });
+      expect(app.instances).to.have.lengthOf(1);
+    });
+
+    it('counts the app as online while one instance runs, and takes the newest running start', () => {
+      const app = pm2.summarizeApp([
+        instance(1, 'api', { status: 'errored', uptime: 9000 }),
+        instance(2, 'api', { status: 'online', uptime: 4000 }),
+      ]);
+      expect(app.status).to.equal('online');
+      expect(app.uptime).to.equal(4000);
+    });
+
+    it('reports errored before stopped when nothing runs', () => {
+      const app = pm2.summarizeApp([
+        instance(1, 'api', { status: 'stopped' }),
+        instance(2, 'api', { status: 'errored' }),
+      ]);
+      expect(app.status).to.equal('errored');
+    });
+  });
+
+  describe('extractAppMetrics', () => {
+    it('combines each metric over the instances by its agg_type, the average by default', () => {
+      const monitor = (requests, heap, latency, queue) => ({
+        Requests: { value: requests, agg_type: 'sum', unit: 'req/min' },
+        'Heap Size': { value: heap, unit: 'MiB' },
+        Latency: { value: latency, agg_type: 'max', unit: 'ms' },
+        Queue: { value: queue, agg_type: 'min' },
+      });
+      const metrics = pm2.extractAppMetrics([
+        instance(1, 'api', { monitor: monitor(10, 40, 3, 5) }),
+        instance(2, 'api', { monitor: monitor(20, 60, 9, 2) }),
+      ]);
+      expect(metrics).to.deep.equal([
+        { name: 'Heap Size', value: 50, unit: 'MiB' },
+        { name: 'Latency', value: 9, unit: 'ms' },
+        { name: 'Queue', value: 2, unit: null },
+        { name: 'Requests', value: 30, unit: 'req/min' },
+      ]);
+    });
+
+    it('combines a metric only some instances report over those', () => {
+      const metrics = pm2.extractAppMetrics([
+        instance(1, 'api', { monitor: { Jobs: { value: 4, agg_type: 'sum' } } }),
+        instance(2, 'api', { monitor: {} }),
+      ]);
+      expect(metrics).to.deep.equal([{ name: 'Jobs', value: 4, unit: null }]);
+    });
+
+    it('reads one instance as extractCustomMetrics does', () => {
+      const proc = instance(1, 'api', { monitor: { Jobs: { value: '7', agg_type: 'sum' } } });
+      expect(pm2.extractAppMetrics([proc])).to.deep.equal(pm2.extractCustomMetrics(proc));
+    });
+  });
+
+  describe('buildProcessDetails', () => {
+    it('summarises the app and takes the runtime fields from the first instance', () => {
+      const details = pm2.buildProcessDetails([
+        instance(1, 'api', { cpu: 1, monitor: { Jobs: { value: 1, agg_type: 'sum' } } }),
+        instance(2, 'api', { cpu: 2, monitor: { Jobs: { value: 2, agg_type: 'sum' } } }),
+      ]);
+      expect(details.process).to.include({ name: 'api', cpu: 3, nodeVersion: '24.1.0' });
+      expect(details.process.instances).to.have.lengthOf(2);
+      expect(details.customMetrics).to.deep.equal([{ name: 'Jobs', value: 3, unit: null }]);
     });
   });
 });

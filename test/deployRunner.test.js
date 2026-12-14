@@ -340,6 +340,155 @@ describe('deployRunner validators', () => {
       assert.deepEqual(receivedOptions.interpreter_args, ['--max-old-space-size=512']);
     });
 
+    /**
+     * A PM2 stand-in for one app that keeps a list of instances. `start`
+     * reloads the instances there are (new pids, restart count up), or
+     * creates `options.instances` of them when there are none, like
+     * PM2's start-or-reload.
+     */
+    function clusterPm2(initial) {
+      let pid = 100;
+      let instances = initial.map((env, index) => ({ pm_id: index, pid: (pid += 1), env }));
+      const calls = [];
+      const envFor = (options, overrides = {}) => ({
+        status: 'online',
+        exec_mode: `${options.exec_mode}_mode`,
+        instances: options.instances,
+        merge_logs: false,
+        pm_exec_path: '/srv/my-app/index.js',
+        pm_cwd: '/srv/my-app',
+        restart_time: 0,
+        args: [],
+        node_args: [],
+        ...overrides,
+      });
+      return {
+        calls,
+        ops: {
+          stat: async () => ({ isFile: () => true }),
+          startProcess: async (options) => {
+            calls.push(['start', options.exec_mode, options.instances]);
+            if (instances.length === 0) {
+              instances = Array.from({ length: options.instances }, (_, index) => ({
+                pm_id: 10 + index,
+                pid: (pid += 1),
+                env: envFor(options),
+              }));
+            } else {
+              instances = instances.map((instance) => ({
+                ...instance,
+                pid: (pid += 1),
+                env: envFor(options, { restart_time: instance.env.restart_time + 1 }),
+              }));
+            }
+          },
+          deleteProcess: async (name) => {
+            calls.push(['delete', name]);
+            instances = [];
+          },
+          scaleProcess: async (name, count) => {
+            calls.push(['scale', name, count]);
+            const template = instances[0];
+            instances = Array.from(
+              { length: count },
+              (_, index) =>
+                instances[index] ?? {
+                  ...template,
+                  pm_id: 20 + index,
+                  pid: (pid += 1),
+                },
+            );
+          },
+          loadProcessList: async () =>
+            instances.map((instance) => ({
+              name: 'my-app',
+              pm_id: instance.pm_id,
+              pid: instance.pid,
+              pm2_env: structuredClone(instance.env),
+            })),
+        },
+      };
+    }
+
+    const forkEnv = {
+      status: 'online',
+      exec_mode: 'fork_mode',
+      instances: 1,
+      pm_exec_path: '/srv/my-app/index.js',
+      pm_cwd: '/srv/my-app',
+      restart_time: 3,
+      args: [],
+      node_args: [],
+    };
+
+    it('replaces a fork process when the deployment switches to cluster mode', async () => {
+      const pm2 = clusterPm2([forkEnv]);
+      const lines = [];
+
+      await activateDeployment(
+        { ...deployment, pm2_options: { exec_mode: 'cluster', instances: 3 } },
+        pm2.ops,
+        (line) => lines.push(line),
+      );
+
+      assert.deepEqual(pm2.calls, [
+        ['delete', 'my-app'],
+        ['start', 'cluster', 3],
+      ]);
+      assert.equal((await pm2.ops.loadProcessList()).length, 3);
+      assert.match(lines.join('\n'), /cannot switch a running app between fork and cluster mode/);
+    });
+
+    it('replaces the cluster when the deployment switches back to fork mode', async () => {
+      const clusterEnv = { ...forkEnv, exec_mode: 'cluster_mode', instances: 2 };
+      const pm2 = clusterPm2([clusterEnv, clusterEnv]);
+
+      await activateDeployment({ ...deployment, pm2_options: { exec_mode: 'fork', instances: 1 } }, pm2.ops);
+
+      assert.deepEqual(pm2.calls, [
+        ['delete', 'my-app'],
+        ['start', 'fork', 1],
+      ]);
+    });
+
+    it('reloads a cluster in place and scales it to the new instance count', async () => {
+      const clusterEnv = { ...forkEnv, exec_mode: 'cluster_mode', instances: 2 };
+      const pm2 = clusterPm2([clusterEnv, clusterEnv]);
+      const lines = [];
+
+      await activateDeployment(
+        { ...deployment, pm2_options: { exec_mode: 'cluster', instances: 4 } },
+        pm2.ops,
+        (line) => lines.push(line),
+      );
+
+      assert.deepEqual(pm2.calls, [
+        ['start', 'cluster', 4],
+        ['scale', 'my-app', 4],
+      ]);
+      assert.deepEqual(lines, ['Scaling my-app from 2 to 4 instances.']);
+    });
+
+    it('reloads a cluster without scaling when the count stays', async () => {
+      const clusterEnv = { ...forkEnv, exec_mode: 'cluster_mode', instances: 2 };
+      const pm2 = clusterPm2([clusterEnv, clusterEnv]);
+
+      await activateDeployment({ ...deployment, pm2_options: { exec_mode: 'cluster', instances: 2 } }, pm2.ops);
+
+      assert.deepEqual(pm2.calls, [['start', 'cluster', 2]]);
+    });
+
+    it('rejects when PM2 does not run the requested number of instances', async () => {
+      const clusterEnv = { ...forkEnv, exec_mode: 'cluster_mode', instances: 2 };
+      const pm2 = clusterPm2([clusterEnv, clusterEnv]);
+      pm2.ops.scaleProcess = async () => {};
+
+      await assert.rejects(
+        activateDeployment({ ...deployment, pm2_options: { exec_mode: 'cluster', instances: 3 } }, pm2.ops),
+        /PM2 runs 2 instances of "my-app" instead of 3/,
+      );
+    });
+
     it('ignores environment keys PM2 adds to every process when checking removals', async () => {
       let listCalls = 0;
 

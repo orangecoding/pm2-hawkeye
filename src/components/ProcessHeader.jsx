@@ -8,6 +8,7 @@ import ConfirmButton from './ConfirmButton.jsx';
 import { GitBranch } from './Icon.jsx';
 import { formatBytes, formatRelativeTime, formatDate, formatDateTime } from '../services/format.js';
 import { offlineStatus, shortRepo } from '../services/deployment.js';
+import { countInstances } from '../services/instances.js';
 
 /** Status word shown for a deployment without a PM2 process. */
 const OFFLINE_STATUS_TEXT = {
@@ -57,6 +58,11 @@ function DeployChip({ deployment, onClick }) {
  * The cpu and mem readouts are shortcuts: clicking one opens the Metrics tab
  * scrolled to that chart. They do not expand in place, so the charts still
  * live in exactly one tab.
+ *
+ * An app with several instances (cluster mode) is one process here: the
+ * numbers are summed over the instances, an `instances` readout says how
+ * many run and opens their table in the Metrics tab, and Restart, Stop and
+ * Start act on all of them.
  *
  * @param {{
  *   selectedProcess?: object | null,
@@ -111,21 +117,51 @@ export default function ProcessHeader({
   const isOrphan = selectedProcess.isOrphan ?? false;
   const pid = details?.process?.pid;
   const isDeployed = Boolean(selectedDeployment) && !isOrphan;
+  const instances = countInstances(details?.process ?? selectedProcess);
+  const several = instances.total > 1;
+  const name = selectedProcess.name;
+  /** The target of Restart and Stop, as their questions name it. */
+  const target = several ? `all ${instances.total} instances of ${name}` : name;
 
-  // Only cpu and mem carry a chartId: those are the two the Metrics tab plots.
-  // The rest stay plain text rather than promising a chart that is not there.
+  // Only instances, cpu and mem carry a chartId: those are what the Metrics
+  // tab shows. The rest stay plain text rather than promising a chart that is
+  // not there.
+  const sumNote = several ? `Sum of ${instances.total} instances. ` : '';
+  const allRunning = instances.online === instances.total;
   const stats = details
     ? [
-        { label: 'cpu', value: `${details.process.cpu}%`, chartId: 'metric-cpu' },
-        { label: 'mem', value: formatBytes(details.process.memory), chartId: 'metric-mem' },
-        { label: 'restarts', value: String(details.process.restarts) },
+        ...(several
+          ? [
+              {
+                label: 'instances',
+                value: allRunning ? String(instances.total) : `${instances.online}/${instances.total}`,
+                // Amber only while some run: a stopped app was stopped on purpose.
+                tone: instances.online > 0 && !allRunning ? 'warning' : undefined,
+                title: `${instances.online} of ${instances.total} instances running. Show them in Metrics`,
+                chartId: 'metric-instances',
+              },
+            ]
+          : []),
+        {
+          label: 'cpu',
+          value: `${details.process.cpu}%`,
+          chartId: 'metric-cpu',
+          title: `${sumNote}Show cpu history in Metrics`,
+        },
+        {
+          label: 'mem',
+          value: formatBytes(details.process.memory),
+          chartId: 'metric-mem',
+          title: `${sumNote}Show mem history in Metrics`,
+        },
+        { label: 'restarts', value: String(details.process.restarts), title: sumNote.trim() || undefined },
         // pm_uptime is the last start time; it keeps ticking after a stop, so
         // like `pm2 ls` the uptime is only shown while the process runs.
         isOnline
           ? {
               label: 'uptime',
               value: formatRelativeTime(details.process.uptime),
-              title: `Started ${formatDate(details.process.uptime)}`,
+              title: `${several ? 'Newest instance started' : 'Started'} ${formatDate(details.process.uptime)}`,
             }
           : { label: 'uptime', value: '---' },
         ...(pid != null ? [{ label: 'pid', value: String(pid) }] : []),
@@ -135,7 +171,7 @@ export default function ProcessHeader({
   return (
     <header className="process-header">
       <div className="process-header-row">
-        <h1 className="process-name">{selectedProcess.name}</h1>
+        <h1 className="process-name">{name}</h1>
 
         <span className="status-text" data-status={statusLower}>
           {statusLower}
@@ -147,7 +183,7 @@ export default function ProcessHeader({
           {!isOrphan && (
             <ConfirmButton
               label="Restart"
-              question={`Restart ${selectedProcess.name}?`}
+              question={several ? `Restart ${target}, one after another?` : `Restart ${name}?`}
               choices={[{ label: 'Restart', onConfirm: onRestart }]}
             />
           )}
@@ -155,7 +191,7 @@ export default function ProcessHeader({
             (isOnline ? (
               <ConfirmButton
                 label="Stop"
-                question={`Stop ${selectedProcess.name}?`}
+                question={`Stop ${target}?`}
                 choices={[{ label: 'Stop', danger: true, onConfirm: onStop }]}
               />
             ) : (
@@ -181,7 +217,8 @@ export default function ProcessHeader({
                 type="button"
                 className="stat-strip-item stat-strip-item--link"
                 key={stat.label}
-                title={`Show ${stat.label} history in Metrics`}
+                data-tone={stat.tone}
+                title={stat.title}
                 onClick={() => onShowMetrics(stat.chartId)}
               >
                 {body}
