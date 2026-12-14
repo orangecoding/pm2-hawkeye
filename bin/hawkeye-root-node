@@ -51,9 +51,11 @@ child=$!
 rm -rf "$dir"
 
 stopped=''
+signalled=''
 # Tell the root process to stop: the guard reads the signal name, then the
 # end of the FIFO.
 stop() {
+  signalled=1
   [ -n "$stopped" ] && return
   stopped=1
   printf '%s' "$1" 2>/dev/null >&5
@@ -64,12 +66,24 @@ trap 'stop SIGTERM' TERM
 trap 'stop SIGHUP' HUP
 [ -n "$pending" ] && stop "$pending"
 
+# A trapped signal ends wait early with 128 + the signal, whether the root
+# process is done or not. So after a signal, wait again: it blocks while the
+# root process runs and returns its real status once it has ended, even when
+# bash collected that status in the meantime. Asking ps whether it still runs
+# does not work: an app that stops at once is already collected and gone from
+# ps, and the wrapper then reported 143 instead of the app's own exit code.
+# 127 on the second wait means the first status was already the real one (a
+# signal came in just before wait, not during it).
+last=''
 while :; do
-  wait "$child"
+  signalled=''
+  wait "$child" 2>/dev/null
   status=$?
-  # A trapped signal ends wait early with a status above 128. Keep waiting
-  # while the root process is still there; ps sees it, kill -0 would not.
-  if [ "$status" -gt 128 ] && ps -p "$child" >/dev/null 2>&1; then
+  if [ "$status" -eq 127 ] && [ -n "$last" ]; then
+    exit "$last"
+  fi
+  if [ -n "$signalled" ] && [ "$status" -gt 128 ]; then
+    last=$status
     continue
   fi
   exit "$status"
