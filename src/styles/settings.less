@@ -1130,3 +1130,75 @@
     }
   }
 }
+
+/* ── Sign-in ────────────────────────────────────────────────────────────── */
+
+// "Confirm it is you": the lock in front of every change of the sign-in.
+.identity-check {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-4);
+  border: 0.0625rem solid var(--accent-line);
+  border-radius: var(--r-1);
+  background: var(--bg-2);
+}
+
+.identity-check-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.identity-check-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.identity-check-password {
+  display: flex;
+  gap: var(--s-2);
+
+  .input {
+    width: 14rem;
+  }
+}
+
+.identity-check-error {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--critical);
+}
+
+.passkey-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: var(--s-2) var(--s-3);
+
+  & + & {
+    border-top: 0.0625rem solid var(--border);
+  }
+}
+
+.passkey-name {
+  font-size: 0.8125rem;
+  color: var(--text);
+}
+
+.passkey-add {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-2);
+
+  .field {
+    flex: 1;
+  }
+}

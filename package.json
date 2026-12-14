@@ -33,6 +33,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@simplewebauthn/server": "^14.2.0",
     "better-sqlite3": "^13.2.0",
     "cookie": "^2.0.2",
     "cookie-parser": "^1.4.7",
@@ -56,6 +57,7 @@
     "@eslint/js": "^10.0.1",
     "@lezer/highlight": "^1.2.5",
     "@phosphor-icons/react": "^2.1.10",
+    "@simplewebauthn/browser": "^14.2.0",
     "chai": "^6.3.0",
     "chalk": "^6.0.1",
     "esbuild": "^0.28.2",

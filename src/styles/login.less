@@ -196,9 +196,38 @@
   margin-top: var(--s-1);
 }
 
+// With a passkey, the password form folds away behind a quiet text link, and
+// once opened follows a small divider.
+.login-or {
+  display: block;
+  width: 100%;
+  margin: var(--s-4) 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+button.login-or {
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--text);
+    text-decoration: underline;
+  }
+}
+
+.login-form--after-passkey {
+  margin-top: var(--s-3);
+}
+
 // Reserved height keeps the layout from shifting when a message appears.
 .login-message {
-  margin: 0;
+  margin: var(--s-4) 0 0;
   min-height: 2.5em;
   font-size: 0.8125rem;
   line-height: 1.5;

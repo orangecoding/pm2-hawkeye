@@ -7,13 +7,15 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJson, fetchWithCsrf } from '../services/api.js';
 import { useDialogFocus } from '../services/dialog.js';
 import GeneralSettings from './settings/GeneralSettings.jsx';
+import SignInSettings from './settings/SignInSettings.jsx';
 import AlertingSettings from './settings/AlertingSettings.jsx';
 import McpSettings from './settings/McpSettings.jsx';
 import BackupSettings from './settings/BackupSettings.jsx';
 import { X } from './Icon.jsx';
 
 const PAGES = [
-  { id: 'General', label: 'General', desc: 'Server, sign in, retention' },
+  { id: 'General', label: 'General', desc: 'Server, session, retention' },
+  { id: 'SignIn', label: 'Sign-in', desc: 'Passkeys, password' },
   { id: 'Alerting', label: 'Alerting', desc: 'When and where to notify' },
   { id: 'MCP', label: 'MCP server', desc: 'Agent access, key, tools' },
   { id: 'Backup', label: 'Backup', desc: 'Backups, schedule, restore' },
@@ -32,7 +34,7 @@ const PAGES = [
  *   onClose: () => void,
  *   csrfToken: string | null,
  *   onCsrfRefresh: () => Promise<void>,
- *   initialPage?: 'General' | 'Alerting' | 'MCP' | 'Backup',
+ *   initialPage?: 'General' | 'SignIn' | 'Alerting' | 'MCP' | 'Backup',
  *   deployments: { pm2_name: string }[],
  *   restoreState: object | null,
  * }} props - `initialPage` is the page shown on open, e.g. Alerting when
@@ -166,6 +168,8 @@ export default function Settings({
             )}
 
             {activePage === 'General' && <GeneralSettings csrfToken={csrfToken} onCsrfRefresh={onCsrfRefresh} />}
+
+            {activePage === 'SignIn' && <SignInSettings csrfToken={csrfToken} onCsrfRefresh={onCsrfRefresh} />}
 
             {activePage === 'MCP' && <McpSettings csrfToken={csrfToken} onCsrfRefresh={onCsrfRefresh} />}
 

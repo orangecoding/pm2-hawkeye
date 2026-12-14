@@ -5,6 +5,8 @@
 
 import React, { useEffect, useState } from 'react';
 import { fetchJson, fetchWithCsrf } from '../../services/api.js';
+import { confirmMethodsOf } from '../../services/passkeys.js';
+import IdentityCheck from './IdentityCheck.jsx';
 
 /**
  * Human-readable presentation for each known .env key.
@@ -29,6 +31,11 @@ const FIELD_META = {
   },
 
   AUTH_USERNAME: { group: 'Sign in', label: 'Username', hint: 'Case-insensitive and trimmed on login.' },
+  AUTH_FORCE_PASSWORD_LOGIN: {
+    group: 'Sign in',
+    label: 'Force password sign-in',
+    hint: 'Emergency access: 1 keeps the password sign-in on even when it is turned off on the Sign-in page.',
+  },
   SESSION_TTL_MS: {
     group: 'Sign in',
     label: 'Session lifetime',
@@ -123,10 +130,13 @@ const GROUP_ORDER = ['Server', 'Sign in', 'Brute-force protection', 'Logs and re
  * Reads all KEY=VALUE pairs from the .env file on the server (via
  * GET /api/settings/general) and renders them grouped by concern with plain
  * labels. Sensitive keys (AUTH_PASSWORD_SALT, AUTH_PASSWORD_HASH) are never
- * returned by the server. A dedicated password field handles password updates.
+ * returned by the server; the password is changed on the Sign-in page.
  *
  * On save, the raw env key names and their new values are sent to
- * POST /api/settings/general, which writes them back to .env on disk.
+ * POST /api/settings/general, which writes them back to .env on disk. A
+ * changed `AUTH_` key needs a recent confirmation: the server then answers
+ * with `needsConfirmation` and the page shows the identity check above the
+ * save button.
  *
  * @param {{
  *   csrfToken: string | null,
@@ -136,9 +146,10 @@ const GROUP_ORDER = ['Server', 'Sign in', 'Brute-force protection', 'Logs and re
 export default function GeneralSettings({ csrfToken, onCsrfRefresh }) {
   const [fields, setFields] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [newPassword, setNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState(null);
+  /** Sign-in methods for the identity check, set while a save waits for a confirmation. */
+  const [confirmMethods, setConfirmMethods] = useState(null);
 
   // Fetch current .env values on mount.
   useEffect(() => {
@@ -166,24 +177,32 @@ export default function GeneralSettings({ csrfToken, onCsrfRefresh }) {
     setSaving(true);
     setNotice(null);
     try {
-      const settings = { ...fields };
-      // Sent as typed: the login compares the password untrimmed, so trimming
-      // here would set a password that can never be entered.
-      if (newPassword.trim()) {
-        settings.authPassword = newPassword;
-      }
       await fetchWithCsrf('/api/settings/general', {
         onCsrfRefresh,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ settings }),
+        body: JSON.stringify({ settings: fields }),
       });
+      setConfirmMethods(null);
       setNotice({ type: 'success', text: 'Saved. Restart pm2-hawkeye for the changes to take effect.' });
-      setNewPassword('');
     } catch (err) {
       setNotice({ type: 'error', text: err.message ?? 'Save failed.' });
+      if (err.payload?.needsConfirmation) await askForConfirmation();
     } finally {
       setSaving(false);
+    }
+  }
+
+  /**
+   * Load what may confirm the identity and show the identity check.
+   *
+   * @returns {Promise<void>}
+   */
+  async function askForConfirmation() {
+    try {
+      setConfirmMethods(confirmMethodsOf(await fetchJson('/api/auth/sign-in')));
+    } catch (err) {
+      setNotice({ type: 'error', text: `Failed to load the sign-in settings: ${err.message}` });
     }
   }
 
@@ -257,24 +276,18 @@ export default function GeneralSettings({ csrfToken, onCsrfRefresh }) {
         </section>
       ))}
 
-      <section className="settings-group">
-        <h3 className="settings-group-title">Password</h3>
-        <div className="settings-group-fields">
-          <div className="field">
-            <label htmlFor="gs-new-password">New password</label>
-            <input
-              id="gs-new-password"
-              className="input"
-              type="password"
-              value={newPassword}
-              placeholder="Leave blank to keep the current one"
-              onChange={(e) => setNewPassword(e.target.value)}
-              autoComplete="new-password"
-            />
-            <p className="hint">A new salt and hash are derived on save. The plaintext is never stored.</p>
-          </div>
-        </div>
-      </section>
+      {confirmMethods && (
+        <IdentityCheck
+          methods={confirmMethods}
+          intro="A changed sign-in key (AUTH_...) needs a fresh confirmation. Confirm, then save again."
+          csrfToken={csrfToken}
+          onCsrfRefresh={onCsrfRefresh}
+          onConfirmed={() => {
+            setConfirmMethods(null);
+            setNotice({ type: 'success', text: 'Confirmed. Save again to write the changes.' });
+          }}
+        />
+      )}
 
       <div className="settings-actions">
         <button className="btn btn--primary" type="submit" disabled={saving}>

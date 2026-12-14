@@ -80,6 +80,7 @@ Copy `.env.example` to `.env` and populate all values before starting the server
 | `AUTH_USERNAME`         | `admin`       | Login username (case-insensitive)               |
 | `AUTH_PASSWORD_SALT`    | -             | Hex-encoded salt                                |
 | `AUTH_PASSWORD_HASH`    | -             | Hex-encoded scrypt hash (64 bytes)              |
+| `AUTH_FORCE_PASSWORD_LOGIN` | -         | `1` keeps the password sign-in on (emergency)   |
 | `SESSION_TTL_MS`        | `28800000`    | Session lifetime in ms (default: 8 h)           |
 | `COOKIE_SECURE`         | `auto`        | `auto` / `always` / `never`                     |
 | `TRUST_PROXY`           | `0`           | Set to `1` when running behind a reverse proxy  |
@@ -166,6 +167,7 @@ When adding new backend functionality, add corresponding tests. The CI pipeline 
 - Live log lines arrive through the PM2 log bus (`lib/service/logBus.js`). For a process that is not monitored, the WS first sends a snapshot read from its PM2 log files, up to `MAX_LOG_BYTES_PER_FILE` bytes per file, with stdout and stderr merged and sorted by timestamp prefix. Monitored processes load their history from SQLite over HTTP instead.
 - A stored log entry (`log_entries.log`) is plain text: one log event, its lines (a stack trace keeps its frames) joined with `\n`. Readers split at `\n`. Lines that carry Hawkeye's own `[ALERTING]` tag never raise an alert, or a failing reporter would feed itself through Hawkeye's own log. Neither does an entry that matches one of the process's ignore patterns (`monitored_processes.alert_ignore_patterns`, a JSON array set in the Manage tab): `%` stands for any text, `\%` for a percent sign, the rest is literal and case-insensitive, matched with ordered `indexOf` in `matchesIgnorePattern` (`alertingService.js`) rather than a regex, so many wildcards cannot backtrack on a long stack trace. Clients change the list one pattern at a time (`addAlertIgnorePattern` / `removeAlertIgnorePattern` on `POST /api/notification-prefs`, applied by `changeAlertPrefs` in `processOperations.js` to the stored list in one transaction), never by sending a whole list, so two tabs cannot drop each other's patterns. Entries are grouped by `isContinuationLine` (`logBackfill.js`): only an indented line continues the entry before it, stamped or not, so the events of one write of a process without `--time` stay separate entries and a pattern cannot silence a neighbour. A primary line from stderr without a level label counts as `error`.
 - SQLite never shrinks a file on DELETE. `lib/storage/db.js` therefore opens the database with `auto_vacuum = INCREMENTAL` and a 64 MB `journal_size_limit`, and the hourly retention purge in `metricsScheduler.js` ends with `compactDb()` (`incremental_vacuum` plus a TRUNCATE checkpoint). A database created without auto-vacuum is converted by one VACUUM at startup, after the migrations.
+- Sign-in: the password (scrypt, `verifyCredentials` in `lib/security/auth.js`) or a passkey (`lib/security/passkeys.js`, `@simplewebauthn/server`, table `passkeys` from migration 015). The relying party is the host of the request (`req.hostname`, following `X-Forwarded-Host` with `TRUST_PROXY`), and a passkey only signs in on the `rp_id` it was created on. Passkeys must verify the user and be discoverable; sign-in challenges live in memory, single use, five minutes. The switch `auth.passwordLogin` in `alerting_settings` turns the password sign-in off; it stays on while no passkey exists, `AUTH_FORCE_PASSWORD_LOGIN=1` overrides it, backups leave `auth.*` out, and turning it off ends every other session. Changes to the sign-in (passkeys, the switch, `POST /api/auth/password`, a changed `AUTH_*` key in the General settings, a restore whose settings change one) need a recent confirmation (`requireConfirmation` in `router.js`, `confirmedUntil` in `session.js`): signing in counts for five minutes, `POST /api/auth/confirm` gives a new one with the password (only while it signs in; wrong ones count against the login lockout) or a passkey. Turning the password off needs a confirmation with a passkey. A refused confirmation answers 403 with `needsConfirmation` or 422, never 401, because the client sends every 401 to the login page.
 - PM2 custom actions (`axm_actions`) are exposed dynamically based on what each running process registers with PM2.
 - Application metrics come from `pm2_env.axm_monitor`, where the PM2 daemon keeps the latest value of every metric a process reports through tx2 or @pm2/io (PM2 injects @pm2/io into every Node process, so heap and event loop metrics are always there). `extractCustomMetrics` in `lib/service/pm2Service.js` turns that into `{ name, value, unit }` rows: live values ride on the WS `details` push, and `lib/service/metricsScheduler.js` stores them for monitored processes in `custom_metrics_history` next to CPU/memory. `GET /api/processes/:id/metrics` returns them under `custom`.
 - The Manage tab can set the log level of a running process. Node exposes no
@@ -287,7 +289,7 @@ App.jsx                 shell, all state and API calls, selection and tab routin
 ├── ManagePanel.jsx     Manage tab - monitoring, alerts, log level, actions, delete
 │   └── Actions.jsx     PM2 axm_actions, one row per action
 ├── TimeSeriesChart.jsx the only chart: step lines, axes, crosshair, tooltip, keyboard
-├── Settings.jsx        overlay, General + Alerting + MCP server + Backup pages
+├── Settings.jsx        overlay, General + Sign-in + Alerting + MCP server + Backup pages
 ├── DeployModal.jsx     deploy form only (new and edit), with a live step preview
 ├── ConfirmButton.jsx   the app's only confirmation idiom
 ├── KeyValueList.jsx    key/value row editor (env vars, webhook headers and body)
@@ -312,7 +314,10 @@ The SQL helpers that need no DOM (statement at the cursor, PostgreSQL URLs,
 CSV) live in `src/services/sql.js`, the process table's in
 `src/services/systemProcesses.js`. Preferences that stay in the browser
 (folded sidebar, SQL query tabs) go through `src/services/preferences.js`. The Settings pages share `CopyButton` and
-`Toggle` from `settings/SettingsControls.jsx`. Copy buttons go through `copyText` in
+`Toggle` from `settings/SettingsControls.jsx`, and `settings/IdentityCheck.jsx`
+(the "confirm it is you" panel) is used by the Sign-in, General and Backup
+pages. The browser side of passkeys (support check, error wording) lives in
+`src/services/passkeys.js`, shared with the login page. Copy buttons go through `copyText` in
 `src/services/clipboard.js`, which falls back to a selected textarea on plain
 HTTP, where the Clipboard API is missing.
 

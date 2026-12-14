@@ -24,6 +24,7 @@ export {
   Eye,
   EyeSlash,
   File,
+  Fingerprint,
   Folder,
   Function,
   GearSix,

@@ -32,7 +32,7 @@
 - **PM2 custom actions** - trigger any `axm_actions` your processes expose
 - **Application metrics** - chart any value your app reports through tx2 or @pm2/io, with history for monitored processes
 - **Runtime log level** - switch a running process to `debug` without restarting it, reverts on restart
-- **Secure by default** - scrypt password hashing, CSRF protection, rate limiting, CSP headers
+- **Secure by default** - passkey sign-in (the password can be turned off), scrypt password hashing, CSRF protection, rate limiting, CSP headers
 - **Single WebSocket connection** - process list, live stats, log lines and deploy progress share one multiplexed stream; only stored history is refreshed over HTTP
 - **Alerting** - webhook and ntfy notifications when monitored processes log errors, with per-process mute and throttle support
 - **MCP server** - let Claude Code and other AI agents read logs and metrics, restart processes and deploy apps, with a rotatable key and a switch per tool
@@ -246,6 +246,7 @@ The file's values configure PM2-Hawkeye only: they are not exported into its pro
 | `AUTH_USERNAME` | `admin` | Login username (case-insensitive) |
 | `AUTH_PASSWORD_SALT` | - | Hex-encoded salt (generated above) |
 | `AUTH_PASSWORD_HASH` | - | Hex-encoded scrypt hash (64 bytes) |
+| `AUTH_FORCE_PASSWORD_LOGIN` | - | `1` keeps the password sign-in on even when it is turned off in Settings (emergency access, see [Passkeys](#passkeys)) |
 | `SESSION_TTL_MS` | `28800000` | Session lifetime in ms (default: 8 h) |
 
 **Rate limiting**
@@ -254,7 +255,7 @@ The file's values configure PM2-Hawkeye only: they are not exported into its pro
 |---|---|---|
 | `AUTH_MIN_RESPONSE_MS` | `900` | Minimum login response time (timing-attack mitigation) |
 | `LOGIN_WINDOW_MS` | `600000` | Sliding window for login attempts (10 min) |
-| `LOGIN_MAX_REQUESTS` | `12` | Max login attempts per window |
+| `LOGIN_MAX_REQUESTS` | `12` | Max login attempts per window; a successful sign-in starts the count over |
 | `LOGIN_FAILURE_WINDOW_MS` | `1800000` | Three failed logins within this window lock the client out (30 min) |
 | `LOGIN_MAX_LOCKOUT_MS` | `43200000` | Lockout period after three failed logins (12 h) |
 | `UNAUTH_WINDOW_MS` | `60000` | Window for unauthenticated access attempts (1 min) |
@@ -480,7 +481,8 @@ Log lines captured from your PM2 processes flow through a detection pipeline:
 
 Click the gear icon in the top bar to open the settings overlay.
 
-- **General** - your `.env` values, grouped by concern (server, sign in, brute-force protection, retention, deployments) with the raw key shown under each field. Also changes your login password. Changes are written to disk; a restart of PM2-Hawkeye is required for them to take effect.
+- **General** - your `.env` values, grouped by concern (server, sign in, brute-force protection, retention, deployments) with the raw key shown under each field. Changes are written to disk; a restart of PM2-Hawkeye is required for them to take effect. Changing an `AUTH_*` key asks you to confirm it is you first.
+- **Sign-in** - passkeys, the switch that turns the password sign-in off, and the password itself (see [Passkeys](#passkeys)).
 - **Alerting** - configure the alert mode, log level thresholds, and reporters.
 
 ### Reporters
@@ -658,7 +660,7 @@ The directory is created automatically on first deploy. Use an absolute path to 
 - **Per deployment:** its whole configuration (repository, branch, scripts, PM2 options, env vars, shared paths, health URL, auto-deploy settings), its env file when it is one the deploy form can edit (see [Env file](#env-file)), everything in its shared paths, and whether it is monitored with its alert settings. SQLite databases in a shared path are copied through SQLite's backup API, so a running app cannot leave a torn copy behind.
 - **Hawkeye settings** (a checkbox of its own): the alerting settings, the MCP settings and every key of PM2-Hawkeye's `.env`, the sign-in included.
 
-Not in a backup: the code (a restore clones the branch again and deploys its head, not the commit that was live at backup time), `node_modules`, older releases, logs and metric history, SSH deploy keys, and files that pre or post-setup scripts read from elsewhere on the server. The restore overview says so as well.
+Not in a backup: the code (a restore clones the branch again and deploys its head, not the commit that was live at backup time), `node_modules`, older releases, logs and metric history, SSH deploy keys, passkeys and the password sign-in switch (they belong to the address of this server), and files that pre or post-setup scripts read from elsewhere on the server. The restore overview says so as well.
 
 ### Password
 
@@ -803,8 +805,27 @@ The key is stored in the database in plain text so the settings page can always 
 
 ---
 
+## Passkeys
+
+A passkey signs in with the fingerprint, face or PIN of your device, or with your phone. Nothing can be guessed, and a fake login page cannot catch it, because the browser hands a passkey only to the site it was made for.
+
+1. Open **Settings - Sign-in**. Every change there needs a fresh confirmation that it is you (your password, or a passkey you already have). Signing in counts as one for five minutes.
+2. Click **Add a passkey** and follow the prompt of your browser or password manager.
+3. Sign out and use **Sign in with a passkey** once, so you know it works.
+4. Optional: turn **Password sign-in** off. Only passkeys sign in from then on, and every other session is ended. Turning it off needs a confirmation with a passkey, which proves one works on this address, and the last passkey cannot be removed while the password is off.
+
+Browsers offer passkeys only over HTTPS (or on `localhost`), and a passkey belongs to the host name it was added on: one added at `https://hawkeye.example.com` does not work at `https://203.0.113.5`. Behind a reverse proxy, pass the original `Host` header through, or set `TRUST_PROXY=1` and send `X-Forwarded-Host` and `X-Forwarded-Proto`.
+
+If no passkey works any more (new domain, lost device), put `AUTH_FORCE_PASSWORD_LOGIN=1` into the `.env` file on the server and restart PM2-Hawkeye. The password signs in again until you remove the line. Only someone with access to the server can do that.
+
+The password is changed on the same page. It needs at least 12 characters and, like every `.env` change, takes effect after a restart. Restoring backup settings that would change an `AUTH_*` key asks for the same confirmation.
+
+---
+
 ## Security
 
+- **Passkeys** - WebAuthn sign-in with user verification; the password sign-in can be turned off, with an emergency key in `.env`
+- **Fresh confirmation** - adding or removing a passkey, the password switch, a new password, any changed `AUTH_*` key and a restore that changes one need a confirmation from the last five minutes, so a stolen session cookie alone cannot take over the sign-in
 - **CSRF tokens** - one-time-use tokens rotated after every state-changing request
 - **Rate limiting** - sliding window plus a lockout after three failed logins; separate rate limit for unauthenticated access
 - **CSP headers** - strict Content-Security-Policy including `ws:`/`wss:` for WebSockets

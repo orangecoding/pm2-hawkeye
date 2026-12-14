@@ -13,6 +13,8 @@ import app, { REQUEST_TIMEOUT_MS, server } from '../lib/transport/server.js';
 import { getDb } from '../lib/storage/db.js';
 import { saveBackupSettings, setBackupPassword } from '../lib/service/backupSettings.js';
 import { stagingRoot } from '../lib/service/backupService.js';
+import { getAuthenticatedSession } from '../lib/security/session.js';
+import config from '../lib/config.js';
 
 /** Log in and return a cookie plus a fresh CSRF token for each call. */
 async function login() {
@@ -274,6 +276,35 @@ describe('backup and restore API', function () {
     }
     assert.equal(restore.running, false);
     assert.equal(restore.settings.status, 'done');
+  });
+
+  it('needs a fresh confirmation to restore settings that change the sign-in', async () => {
+    fs.writeFileSync(config.ENV_FILE_PATH, 'AUTH_FORCE_PASSWORD_LOGIN=1\nPORT=3030\n', 'utf8');
+    const backup = await makeBackup();
+    fs.writeFileSync(config.ENV_FILE_PATH, 'PORT=3030\n', 'utf8');
+    const [name, value] = session.cookie.split(';')[0].split('=');
+    getAuthenticatedSession({ cookies: { [name]: value } }).confirmedAt = 0;
+
+    const prepared = await request(app)
+      .post('/api/restores')
+      .set('Cookie', session.cookie)
+      .set('X-CSRF-Token', await session.csrf())
+      .send({ file: backup.file });
+    assert.equal(prepared.status, 200, JSON.stringify(prepared.body));
+
+    const applied = await request(app)
+      .post(`/api/restores/${prepared.body.restoreId}/apply`)
+      .set('Cookie', session.cookie)
+      .set('X-CSRF-Token', await session.csrf())
+      .send({ deployments: [], settings: true });
+    assert.equal(applied.status, 403);
+    assert.equal(applied.body.needsConfirmation, true);
+    assert.equal(fs.readFileSync(config.ENV_FILE_PATH, 'utf8'), 'PORT=3030\n');
+
+    await request(app)
+      .delete(`/api/restores/${prepared.body.restoreId}`)
+      .set('Cookie', session.cookie)
+      .set('X-CSRF-Token', await session.csrf());
   });
 
   it('asks for the password when the stored one does not fit', async () => {

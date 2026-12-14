@@ -11,8 +11,9 @@
  * Fetch a JSON endpoint and return its parsed body.
  *
  * A 401 sends the browser to the login page. Any other failure throws an
- * Error carrying the server's message and the HTTP status as `status`, so
- * callers can tell an expected answer (404, 409) from a real failure.
+ * Error carrying the server's message, the HTTP status as `status` and the
+ * whole answer as `payload`, so callers can tell an expected answer (404, 409,
+ * a 403 with `needsConfirmation`) from a real failure.
  *
  * @param {string} url
  * @param {RequestInit} [options]
@@ -31,6 +32,7 @@ export async function fetchJson(url, options = {}) {
   if (!response.ok) {
     const error = new Error(payload.error || `Request failed: ${response.status}`);
     error.status = response.status;
+    error.payload = payload;
     throw error;
   }
   return payload;

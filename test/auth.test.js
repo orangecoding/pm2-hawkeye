@@ -94,7 +94,7 @@ describe('Authentication Logic (auth.js)', () => {
     const identity = 'test-client';
 
     beforeEach(() => {
-      auth.clearFailedAttempts(identity);
+      auth.clearLoginAttempts(identity);
       auth.purgeExpiredEntries();
     });
 
@@ -138,8 +138,19 @@ describe('Authentication Logic (auth.js)', () => {
 
       expect(auth.getPenalty(identity, now + 200)).to.be.greaterThan(0);
 
-      auth.clearFailedAttempts(identity);
+      auth.clearLoginAttempts(identity);
       expect(auth.getPenalty(identity, now + 200)).to.equal(0);
+    });
+
+    it('opens the attempt window again after a success', () => {
+      const now = Date.now();
+      for (let attempt = 0; attempt < config.LOGIN_MAX_REQUESTS; attempt += 1) {
+        auth.checkLoginWindow(identity, now);
+      }
+      expect(auth.checkLoginWindow(identity, now).allowed).to.be.false;
+
+      auth.clearLoginAttempts(identity);
+      expect(auth.checkLoginWindow(identity, now).allowed).to.be.true;
     });
 
     it('purgeExpiredEntries should remove stale entries', () => {

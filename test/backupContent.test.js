@@ -165,8 +165,9 @@ describe('backupContent', () => {
     assert.deepEqual(stored.monitoring, { monitored: true, alertsEnabled: true, alertIgnorePatterns: ['%timeout%'] });
   });
 
-  it('settings leave out backup.* and take every .env key', async () => {
+  it('settings leave out backup.* and auth.* and take every .env key', async () => {
     setSetting('backup.password', 'correct horse');
+    setSetting('auth.passwordLogin', '0');
     setSetting('alert.mode', 'all');
     setSetting('mcp.key', 'secret-mcp-key');
     fs.writeFileSync(config.ENV_FILE_PATH, 'PORT=3030\nAUTH_PASSWORD_HASH=abc\n', 'utf8');

@@ -20,6 +20,8 @@ import {
   UploadSimple,
 } from '../Icon.jsx';
 import { CopyButton, Toggle } from './SettingsControls.jsx';
+import { confirmMethodsOf } from '../../services/passkeys.js';
+import IdentityCheck from './IdentityCheck.jsx';
 import { RestoreOverview, RestoreProgress, RestoreUnlock } from './BackupRestore.jsx';
 
 /** Weekdays in the order of the select, counted from 0 for Sunday like cron. */
@@ -89,6 +91,8 @@ export default function BackupSettings({ csrfToken, onCsrfRefresh, deployments, 
   const [loading, setLoading] = useState(true);
   /** An error of a list action (create, delete, open), shown above the list. */
   const [notice, setNotice] = useState(null);
+  /** Sign-in methods for the identity check, set while a restore waits for a confirmation. */
+  const [confirmMethods, setConfirmMethods] = useState(null);
   /** @type {[null | 'create' | 'prepare' | 'upload' | 'password', Function]} */
   const [busy, setBusy] = useState(null);
 
@@ -326,6 +330,7 @@ export default function BackupSettings({ csrfToken, onCsrfRefresh, deployments, 
   async function cancelRestore() {
     const id = pending?.restoreId;
     setPending(null);
+    setConfirmMethods(null);
     if (!id) return;
     try {
       await send(`/api/restores/${encodeURIComponent(id)}`, undefined, 'DELETE');
@@ -343,9 +348,17 @@ export default function BackupSettings({ csrfToken, onCsrfRefresh, deployments, 
       });
       setPending(null);
       setDismissed(null);
+      setConfirmMethods(null);
     } catch (err) {
       if (err.status === 404) setPending(null);
       fail(err);
+      if (err.payload?.needsConfirmation) {
+        try {
+          setConfirmMethods(confirmMethodsOf(await fetchJson('/api/auth/sign-in')));
+        } catch (loadError) {
+          fail(loadError);
+        }
+      }
     }
   }
 
@@ -411,6 +424,18 @@ export default function BackupSettings({ csrfToken, onCsrfRefresh, deployments, 
     return (
       <div ref={pageRef} className="settings-page backup-page">
         <FormNotice notice={notice} />
+        {confirmMethods && (
+          <IdentityCheck
+            methods={confirmMethods}
+            intro="The settings of this backup change the sign-in of this server (AUTH_ keys). Confirm, then restore again."
+            csrfToken={csrfToken}
+            onCsrfRefresh={onCsrfRefresh}
+            onConfirmed={() => {
+              setConfirmMethods(null);
+              setNotice({ type: 'success', text: 'Confirmed. Start the restore again.' });
+            }}
+          />
+        )}
         <RestoreOverview
           plan={pending.plan}
           chosen={chosen}
