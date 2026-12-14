@@ -50,6 +50,29 @@ setInterval(() => {}, 1000);
 process.on('SIGINT', () => {});
 `;
 
+/** App that ends on its own with exit code 3 while the wrapper still runs. */
+const SHORT_APP = `
+require('node:fs').writeFileSync(process.argv[2], String(process.pid));
+setTimeout(() => process.exit(3), 200);
+`;
+
+/**
+ * App with a worker thread (which loads the guard too, through --require).
+ * Records its pid once the worker runs and exits with the number of SIGINTs
+ * it got.
+ */
+const WORKER_APP = `
+const { Worker } = require('node:worker_threads');
+const worker = new Worker("require('node:worker_threads').parentPort.postMessage('ready'); setInterval(() => {}, 1000);", { eval: true });
+worker.once('message', () => require('node:fs').writeFileSync(process.argv[2], String(process.pid)));
+setInterval(() => {}, 1000);
+let stops = 0;
+process.on('SIGINT', () => {
+  stops += 1;
+  setTimeout(() => process.exit(stops), 300);
+});
+`;
+
 /** @param {number} pid */
 function isAlive(pid) {
   try {
@@ -149,6 +172,28 @@ describe('rootProcess', function () {
       }
     });
 
+    it('lets an app that ends on its own exit while the wrapper still runs', async () => {
+      const run = await startWrapped(SHORT_APP);
+      try {
+        const { code, signal } = await run.exited;
+        assert.equal(signal, null);
+        assert.equal(code, 3);
+      } finally {
+        run.cleanup();
+      }
+    });
+
+    it('signals an app with worker threads once, from the main thread only', async () => {
+      const run = await startWrapped(WORKER_APP);
+      try {
+        run.wrapper.kill('SIGINT');
+        const { code } = await run.exited;
+        assert.equal(code, 1, 'number of SIGINTs the app got');
+      } finally {
+        run.cleanup();
+      }
+    });
+
     it('does nothing in a process that was not started by the wrapper', async () => {
       const child = spawn(process.execPath, ['--require', ROOT_GUARD_PATH, '-e', 'setTimeout(() => {}, 200)'], {
         stdio: 'ignore',
@@ -195,7 +240,10 @@ describe('rootProcess', function () {
 
   describe('rootStartOptions', () => {
     it('runs the real node behind the wrapper with the guard first', () => {
-      const options = rootStartOptions({ interpreter: process.execPath, interpreterArgs: ['--max-old-space-size=256'] });
+      const options = rootStartOptions({
+        interpreter: process.execPath,
+        interpreterArgs: ['--max-old-space-size=256'],
+      });
       assert.deepEqual(options, {
         interpreter: ROOT_WRAPPER_PATH,
         interpreter_args: [process.execPath, '--require', ROOT_GUARD_PATH, '--max-old-space-size=256'],

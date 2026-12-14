@@ -41,14 +41,22 @@ if ! mkfifo -m 600 "$fifo"; then
   exit 70
 fi
 
-# Open the writer read-write first: that never blocks, so the reader below
-# never waits for a writer that might not come.
-exec 5<>"$fifo"
-# 0<&0 keeps PM2's stdin (a background job would get /dev/null), 5>&- keeps
-# the writer out of sudo, or the FIFO could never reach its end.
-/usr/bin/sudo -n -E -C 5 -- "$@" 0<&0 4<"$fifo" 5>&- &
-child=$!
+# Open both ends here, then remove the path: from now on the FIFO lives only
+# in fds 4 and 5. The writer goes first and read-write: that never blocks, so
+# the reader does not wait for a writer either. The reader is not opened in
+# the background job below: that job can run after the rm and then fails
+# with "No such file or directory".
+if ! exec 5<>"$fifo" 4<"$fifo"; then
+  rm -rf "$dir"
+  exit 70
+fi
 rm -rf "$dir"
+# 0<&0 keeps PM2's stdin (a background job would get /dev/null), 5>&- keeps
+# the writer out of sudo, or the FIFO could never reach its end. sudo gets
+# the reader on fd 4 as it is; this script then closes its own copy.
+/usr/bin/sudo -n -E -C 5 -- "$@" 0<&0 5>&- &
+child=$!
+exec 4<&-
 
 stopped=''
 signalled=''
