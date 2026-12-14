@@ -191,8 +191,8 @@ When adding new backend functionality, add corresponding tests. The CI pipeline 
   the endpoint answers 404. Tools are defined once in `lib/transport/mcpTools.js`
   (`access` read/write/destructive sets the default: read on, the rest off) and
   call the same service functions as the HTTP routes,
-  `lib/service/processOperations.js` and `lib/service/deploymentOperations.js`,
-  so validation lives in one place. The MCP settings (`mcp.enabled`, `mcp.key`
+  `lib/service/processOperations.js`, `lib/service/deploymentOperations.js`
+  and `lib/service/sqlExplorer.js`, so validation lives in one place. The MCP settings (`mcp.enabled`, `mcp.key`
   in plain text, `mcp.tools` with only the tools that differ from their
   default) share the `alerting_settings` key-value table, so
   `GET /api/alerting/settings` must keep filtering to the known alerting keys.
@@ -265,6 +265,21 @@ When adding new backend functionality, add corresponding tests. The CI pipeline 
   every task in a worker thread (`sqlSqliteWorker.js`, started with
   `execArgv: []`) that is terminated on timeout, and tells reads from writes
   by `stmt.readonly`. SQL connections are not part of backups.
+  A query result carries `editable` (`editTarget` in `sqlValues.js`): set
+  only when every table column comes from one table and the result holds its
+  whole primary key, read from the pg field's `tableID`/`columnID` or
+  better-sqlite3's `stmt.columns()`. A double-click in the grid edits a cell,
+  Enter sends `POST /api/sql/connections/:id/cell` (`updateCell`) with the
+  key values and the value shown; in one transaction the driver reads the
+  row (`FOR UPDATE` in PostgreSQL), refuses when the value changed, was cut
+  for display or is binary (`staleCellProblem`), then writes with
+  `RETURNING`. PostgreSQL checks the type itself; SQLite would store anything,
+  so `sqliteValue` checks the declared type by SQLite's affinity rules. A cell
+  that held a JSON object or array takes valid JSON only (`jsonProblem`).
+  The MCP tools `list_databases`, `query_database` (read) and
+  `write_database` (destructive, off) call `listConnections`, `loadSchema`
+  and `runQuery`; they find a connection by id or name (`findConnection`) and
+  can only use one whose password Hawkeye keeps.
 
 ### Frontend structure
 
@@ -280,7 +295,7 @@ App.jsx                 shell, all state and API calls, selection and tab routin
 │   ├── ConnectionTree.jsx   connections with schemas, tables, views, columns
 │   ├── ConnectionModal.jsx  new / edit connection (PostgreSQL fields or URL, SQLite file picker)
 │   ├── SqlEditor.jsx        CodeMirror 6 editor with schema completion
-│   └── ResultPanel.jsx      result grid, messages, write confirmation, password prompt
+│   └── ResultPanel.jsx      result grid with cell editor, messages, write confirmation, password prompt
 ├── ProcessHeader.jsx   name, status, live stat strip, Restart + Stop/Start
 │   └── (tabs)
 ├── LogStream.jsx       Logs tab

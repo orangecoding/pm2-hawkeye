@@ -248,6 +248,64 @@ export function isNumericType(type) {
 }
 
 /**
+ * Why a cell of a result cannot be edited, or null when it can. The server
+ * marks a result `editable` when its columns come from one table and hold
+ * that table's primary key.
+ *
+ * @param {{ editable?: { table: string, columns: (string|null)[] } | null } | null} result
+ * @param {number} column - Index of the result column.
+ * @param {boolean} readOnly - Whether the connection is read only.
+ * @returns {string|null}
+ */
+export function cellEditProblem(result, column, readOnly) {
+  const editable = result?.editable;
+  if (!editable) return 'Cells can be edited when the result comes from one table and holds its primary key.';
+  if (editable.columns[column] == null) return `This column is computed, not a column of ${editable.table}.`;
+  if (readOnly) return 'The connection is read only. Turn off Read only in its settings to edit cells.';
+  return null;
+}
+
+/**
+ * The body of a cell edit for `POST /api/sql/connections/:id/cell`: the
+ * table and column, the primary key of the row and the value it showed.
+ *
+ * @param {{ editable: { schema: string, table: string, columns: (string|null)[], key: number[] },
+ *   rows: unknown[][] }} result
+ * @param {number} row - Index of the row.
+ * @param {number} column - Index of the column.
+ * @param {string} value - The new value.
+ * @returns {object}
+ */
+export function cellEditRequest(result, row, column, value) {
+  const { schema, table, columns, key } = result.editable;
+  const cells = result.rows[row];
+  return {
+    schema,
+    table,
+    column: columns[column],
+    key: key.map((index) => ({ column: columns[index], value: cells[index] })),
+    shown: cells[column],
+    value,
+  };
+}
+
+/**
+ * A result with one cell replaced, the rows of the result unchanged.
+ *
+ * @param {{ rows: unknown[][] }} result
+ * @param {number} row
+ * @param {number} column
+ * @param {unknown} value
+ * @returns {object}
+ */
+export function withCell(result, row, column, value) {
+  const rows = result.rows.slice();
+  rows[row] = rows[row].slice();
+  rows[row][column] = value;
+  return { ...result, rows };
+}
+
+/**
  * Tables and their columns for the editor's completion: `{ schema: { table: [columns] } }`.
  *
  * @param {{ schemas: { name: string, tables: object[], views: object[] }[] } | null} schema

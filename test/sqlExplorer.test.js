@@ -11,7 +11,16 @@ import Database from 'better-sqlite3';
 import request from 'supertest';
 import app from '../lib/transport/server.js';
 import { getDb } from '../lib/storage/db.js';
-import { errorMessage, firstKeyword, toCell, MAX_CELL_LENGTH } from '../lib/service/sqlValues.js';
+import {
+  editTarget,
+  errorMessage,
+  firstKeyword,
+  jsonProblem,
+  sqliteValue,
+  staleCellProblem,
+  toCell,
+  MAX_CELL_LENGTH,
+} from '../lib/service/sqlValues.js';
 import { sslOption } from '../lib/service/sqlPostgres.js';
 import {
   browseDirectory,
@@ -21,6 +30,7 @@ import {
   removeConnection,
   runQuery,
   testConnection,
+  updateCell,
   updateConnection,
   validateConnection,
 } from '../lib/service/sqlExplorer.js';
@@ -71,6 +81,67 @@ describe('SQL Explorer', function () {
       assert.equal(errorMessage(aggregate), 'connect ECONNREFUSED ::1:15432; connect ECONNREFUSED 127.0.0.1:15432');
       assert.equal(errorMessage(new Error('boom')), 'boom');
       assert.equal(errorMessage('plain'), 'plain');
+    });
+
+    it('makes a result editable only when it names one table with its whole primary key', () => {
+      const users = (column) => ({ schema: 'public', table: 'users', column });
+      assert.deepEqual(editTarget([users('id'), users('name'), null], ['id']), {
+        schema: 'public',
+        table: 'users',
+        columns: ['id', 'name', null],
+        key: [0],
+      });
+      // Key missing, key incomplete, no key at all.
+      assert.equal(editTarget([users('name')], ['id']), null);
+      assert.equal(editTarget([users('a'), users('name')], ['a', 'b']), null);
+      assert.equal(editTarget([users('id')], []), null);
+      // Two tables, or one column twice (a self-join).
+      assert.equal(editTarget([users('id'), { schema: 'public', table: 'teams', column: 'id' }], ['id']), null);
+      assert.equal(editTarget([users('id'), users('name'), users('name')], ['id']), null);
+      // Only computed columns.
+      assert.equal(editTarget([null, null], ['id']), null);
+    });
+
+    it('checks text against the type of a SQLite column', () => {
+      assert.deepEqual(sqliteValue('INTEGER', ' 42 '), { value: 42n });
+      assert.deepEqual(sqliteValue('BIGINT', '9007199254740993'), { value: 9007199254740993n });
+      assert.match(sqliteValue('INTEGER', '4.2').error, /whole number/);
+      assert.match(sqliteValue('INTEGER', '9223372036854775808').error, /too large/);
+      assert.deepEqual(sqliteValue('REAL', '1.5e3'), { value: 1500 });
+      assert.match(sqliteValue('DOUBLE PRECISION', 'abc').error, /number/);
+      assert.deepEqual(sqliteValue('NUMERIC(10,2)', '12.50'), { value: '12.50' });
+      assert.match(sqliteValue('DECIMAL', '12,50').error, /number/);
+      assert.deepEqual(sqliteValue('BOOLEAN', 'TRUE'), { value: 1n });
+      assert.deepEqual(sqliteValue('BOOLEAN', '0'), { value: 0n });
+      assert.match(sqliteValue('BOOLEAN', 'constructor').error, /true, false/);
+      assert.deepEqual(sqliteValue('JSON', '{"a":1}'), { value: '{"a":1}' });
+      assert.match(sqliteValue('JSON', '{a:1}').error, /not valid JSON/);
+      // Text columns, columns without a type and names SQLite reads as NUMERIC take anything.
+      assert.deepEqual(sqliteValue('VARCHAR(20)', ' x '), { value: ' x ' });
+      assert.deepEqual(sqliteValue(null, 'x'), { value: 'x' });
+      assert.deepEqual(sqliteValue('DATETIME', '2026-12-14 10:00'), { value: '2026-12-14 10:00' });
+    });
+
+    it('keeps a cell that held a JSON object or array valid JSON', () => {
+      assert.equal(jsonProblem('{"a":true}', '{"a":false}'), null);
+      assert.match(jsonProblem('[1, 2]', '[1, 2'), /not valid JSON/);
+      // Plain text, numbers and broken JSON may become anything.
+      assert.equal(jsonProblem('urgent', '{'), null);
+      assert.equal(jsonProblem('1', 'yes'), null);
+      assert.equal(jsonProblem('{broken', 'x'), null);
+      assert.equal(jsonProblem(null, 'x'), null);
+    });
+
+    it('refuses to change a cell that is gone, changed, binary or cut', () => {
+      assert.equal(staleCellProblem([['a']], 'a'), null);
+      assert.equal(staleCellProblem([[9007199254740993n]], '9007199254740993'), null);
+      assert.equal(staleCellProblem([[null]], null), null);
+      assert.match(staleCellProblem([], 'a'), /gone/);
+      assert.match(staleCellProblem([['a'], ['a']], 'a'), /matches 2 rows/);
+      assert.match(staleCellProblem([['b']], 'a'), /changed since/);
+      assert.match(staleCellProblem([[Buffer.from([1])]], '\\x01'), /Binary/);
+      const long = 'x'.repeat(MAX_CELL_LENGTH + 1);
+      assert.match(staleCellProblem([[long]], toCell(long)), /too long/);
     });
 
     it('names a statement by its first keyword after comments', () => {
@@ -258,6 +329,136 @@ describe('SQL Explorer', function () {
     });
   });
 
+  describe('cell edits on SQLite', () => {
+    // A folder of its own: the file picker tests count the files in `dir`.
+    let editDir;
+    let editFile;
+
+    before(() => {
+      editDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-sql-edit-'));
+      editFile = path.join(editDir, 'edit.db');
+    });
+
+    after(() => fs.rmSync(editDir, { recursive: true, force: true }));
+
+    beforeEach(() => {
+      fs.rmSync(editFile, { force: true });
+      const db = new Database(editFile);
+      db.exec(`
+        CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER, enabled BOOLEAN);
+        CREATE TABLE log (message TEXT);
+        INSERT INTO settings VALUES ('mcp.tools', '{"restart_process":true}', 1, 1), ('topic', 'alerts', 2, 0);
+        INSERT INTO log VALUES ('no key here');
+      `);
+      db.close();
+    });
+
+    /** A connection to the edit file. */
+    const editConnection = async (readOnly = false) =>
+      (await createConnection({ name: 'Edit', type: 'sqlite', path: editFile, readOnly })).connection;
+
+    /** The edit of one settings cell, keyed by `key`. */
+    const settingsEdit = (rowKey, column, shown, value) => ({
+      schema: 'main',
+      table: 'settings',
+      column,
+      key: [{ column: 'key', value: rowKey }],
+      shown,
+      value,
+    });
+
+    /** Read one settings cell straight from the file. */
+    const stored = (rowKey, column) => {
+      const db = new Database(editFile, { readonly: true });
+      try {
+        return db.prepare(`SELECT ${column} AS v FROM settings WHERE key = ?`).get(rowKey).v;
+      } finally {
+        db.close();
+      }
+    };
+
+    it('tells which columns of a result can be edited', async () => {
+      const connection = await editConnection();
+      const table = await runQuery(connection.id, { sql: 'SELECT value, key, 1 + 1 AS two FROM settings' }, ACTOR);
+      assert.deepEqual(table.result.editable, {
+        schema: 'main',
+        table: 'settings',
+        columns: ['value', 'key', null],
+        key: [1],
+      });
+      const withoutKey = await runQuery(connection.id, { sql: 'SELECT value FROM settings' }, ACTOR);
+      assert.equal(withoutKey.result.editable, null);
+      const noPrimaryKey = await runQuery(connection.id, { sql: 'SELECT * FROM log' }, ACTOR);
+      assert.equal(noPrimaryKey.result.editable, null);
+      const join = await runQuery(connection.id, { sql: 'SELECT s.key, l.message FROM settings s, log l' }, ACTOR);
+      assert.equal(join.result.editable, null);
+    });
+
+    it('changes a cell and answers with the stored value', async () => {
+      const connection = await editConnection();
+      const done = await updateCell(connection.id, settingsEdit('topic', 'updated_at', 2, ' 17 '), ACTOR);
+      assert.deepEqual(done.result, { status: 'ok', value: 17 });
+      assert.equal(stored('topic', 'updated_at'), 17);
+      const flag = await updateCell(connection.id, settingsEdit('topic', 'enabled', 0, 'true'), ACTOR);
+      assert.deepEqual(flag.result, { status: 'ok', value: 1 });
+    });
+
+    it('refuses a value that does not fit the column', async () => {
+      const connection = await editConnection();
+      const { result } = await updateCell(connection.id, settingsEdit('topic', 'updated_at', 2, 'soon'), ACTOR);
+      assert.equal(result.status, 'error');
+      assert.match(result.error, /whole number/);
+      assert.equal(stored('topic', 'updated_at'), 2);
+    });
+
+    it('keeps JSON in a text column valid JSON', async () => {
+      const connection = await editConnection();
+      const shown = '{"restart_process":true}';
+      const broken = await updateCell(connection.id, settingsEdit('mcp.tools', 'value', shown, '{"x":'), ACTOR);
+      assert.match(broken.result.error, /not valid JSON/);
+      assert.equal(stored('mcp.tools', 'value'), shown);
+      const fixed = await updateCell(connection.id, settingsEdit('mcp.tools', 'value', shown, '{"x":1}'), ACTOR);
+      assert.deepEqual(fixed.result, { status: 'ok', value: '{"x":1}' });
+    });
+
+    it('refuses to overwrite a cell that changed since the query ran', async () => {
+      const connection = await editConnection();
+      const { result } = await updateCell(connection.id, settingsEdit('topic', 'value', 'old text', 'new'), ACTOR);
+      assert.match(result.error, /changed since/);
+      assert.equal(stored('topic', 'value'), 'alerts');
+      const gone = await updateCell(connection.id, settingsEdit('nope', 'value', 'alerts', 'new'), ACTOR);
+      assert.match(gone.result.error, /gone/);
+    });
+
+    it('changes a key column, so the row keeps its new key', async () => {
+      const connection = await editConnection();
+      const { result } = await updateCell(connection.id, settingsEdit('topic', 'key', 'topic', 'ntfy.topic'), ACTOR);
+      assert.deepEqual(result, { status: 'ok', value: 'ntfy.topic' });
+      assert.equal(stored('ntfy.topic', 'value'), 'alerts');
+    });
+
+    it('changes nothing over a read-only connection', async () => {
+      const connection = await editConnection(true);
+      const { result } = await updateCell(connection.id, settingsEdit('topic', 'value', 'alerts', 'x'), ACTOR);
+      assert.match(result.error, /read only/);
+      assert.equal(stored('topic', 'value'), 'alerts');
+    });
+
+    it('refuses an edit without a table, key or text value', async () => {
+      const connection = await editConnection();
+      const base = settingsEdit('topic', 'value', 'alerts', 'x');
+      assert.equal((await updateCell(connection.id, { ...base, table: '' }, ACTOR)).status, 400);
+      assert.equal((await updateCell(connection.id, { ...base, key: [] }, ACTOR)).status, 400);
+      assert.equal(
+        (await updateCell(connection.id, { ...base, key: [{ column: 'key', value: {} }] }, ACTOR)).status,
+        400,
+      );
+      assert.equal((await updateCell(connection.id, { ...base, value: 5 }, ACTOR)).status, 400);
+      const missing = await updateCell(connection.id, { ...base, column: 'nope' }, ACTOR);
+      assert.match(missing.result.error, /no column nope/);
+    });
+  });
+
   describe('file picker', () => {
     it('lists folders and SQLite files only', async () => {
       const listing = await browseDirectory(dir);
@@ -319,6 +520,27 @@ describe('SQL Explorer', function () {
 
       const schema = await request(app).get(`/api/sql/connections/${id}/schema`).set('Cookie', cookie);
       assert.equal(schema.body.result.schemas[0].tables[0].name, 'jobs');
+
+      // The connection is read only by default, so the cell stays as it is.
+      const edit = { schema: 'main', table: 'jobs', column: 'queue', key: [{ column: 'id', value: 3 }] };
+      const withoutCsrf = await request(app)
+        .post(`/api/sql/connections/${id}/cell`)
+        .set('Cookie', cookie)
+        .send({ ...edit, shown: 'webhooks', value: 'hooks' });
+      assert.equal(withoutCsrf.status, 403);
+      const edited = await request(app)
+        .post(`/api/sql/connections/${id}/cell`)
+        .set('Cookie', cookie)
+        .set('X-CSRF-Token', await csrf())
+        .send({ ...edit, shown: 'webhooks', value: 'hooks' });
+      assert.equal(edited.status, 200);
+      assert.match(edited.body.result.error, /read only/);
+      const malformed = await request(app)
+        .post(`/api/sql/connections/${id}/cell`)
+        .set('Cookie', cookie)
+        .set('X-CSRF-Token', await csrf())
+        .send({ ...edit, key: 'id=3', shown: 'webhooks', value: 'hooks' });
+      assert.equal(malformed.status, 400);
 
       const deleted = await request(app)
         .delete(`/api/sql/connections/${id}`)
@@ -391,6 +613,47 @@ describe('SQL Explorer', function () {
       assert.ok(result.schemas.some((s) => s.tables.some((t) => t.name === 'hawkeye_test')));
       assert.ok(result.databases.includes(result.database));
       await runQuery(connection.id, { sql: 'DROP TABLE hawkeye_test', confirmWrite: true }, ACTOR);
+    });
+
+    it('edits cells of a table with a primary key, parsed as the column type', async () => {
+      const connection = await pgConnection(false);
+      const run = (sql) => runQuery(connection.id, { sql, confirmWrite: true }, ACTOR);
+      await run('DROP TABLE IF EXISTS hawkeye_cells');
+      await run('CREATE TABLE hawkeye_cells (id int PRIMARY KEY, n int, doc jsonb, note text, done bool)');
+      await run(`INSERT INTO hawkeye_cells VALUES (1, 5, '{"a": 1}', '[1, 2]', true)`);
+      try {
+        const select = await runQuery(
+          connection.id,
+          { sql: 'SELECT note, id, n + 1 AS next FROM hawkeye_cells' },
+          ACTOR,
+        );
+        assert.equal(select.result.editable.table, 'hawkeye_cells');
+        assert.deepEqual(select.result.editable.columns, ['note', 'id', null]);
+        assert.deepEqual(select.result.editable.key, [1]);
+        const view = await runQuery(connection.id, { sql: 'SELECT n FROM hawkeye_cells' }, ACTOR);
+        assert.equal(view.result.editable, null);
+
+        const schema = select.result.editable.schema;
+        /** Edit one cell of row 1. */
+        const edit = (column, shown, value) =>
+          updateCell(
+            connection.id,
+            { schema, table: 'hawkeye_cells', column, key: [{ column: 'id', value: '1' }], shown, value },
+            ACTOR,
+          );
+        assert.deepEqual((await edit('n', '5', '6')).result, { status: 'ok', value: '6' });
+        assert.match((await edit('n', '6', 'six')).result.error, /invalid input syntax for type integer/);
+        assert.match((await edit('doc', '{"a": 1}', '{"a":')).result.error, /not valid JSON/);
+        assert.deepEqual((await edit('doc', '{"a": 1}', '{"b":2,  "a":1}')).result, {
+          status: 'ok',
+          value: '{"a": 1, "b": 2}',
+        });
+        assert.match((await edit('note', '[1, 2]', 'plain')).result.error, /not valid JSON/);
+        assert.deepEqual((await edit('done', 't', 'no')).result, { status: 'ok', value: 'f' });
+        assert.match((await edit('n', '5', '7')).result.error, /changed since/);
+      } finally {
+        await run('DROP TABLE hawkeye_cells');
+      }
     });
 
     it('reads and queries another database of the same server', async () => {

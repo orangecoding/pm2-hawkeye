@@ -20,6 +20,8 @@ import { getMcpSettings, setMcpEnabled, setToolOverrides, rotateMcpKey } from '.
 import { createDeployment } from '../lib/storage/deploymentStorage.js';
 import { TOOLS } from '../lib/transport/mcpTools.js';
 import { saveBackupSettings, setBackupPassword } from '../lib/service/backupSettings.js';
+import { createConnection } from '../lib/service/sqlExplorer.js';
+import Database from 'better-sqlite3';
 import config from '../lib/config.js';
 import logger from '../lib/service/logger.js';
 
@@ -443,6 +445,132 @@ describe('MCP endpoint', () => {
         const result = await callTool(key, 'create_backup', { scope: 'settings' });
         expect(result.isError).to.equal(true);
         expect(result.content[0].text).to.contain('Set a backup password first.');
+      });
+    });
+
+    describe('SQL', () => {
+      let dir;
+      let dbFile;
+
+      beforeEach(() => {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-mcp-sql-'));
+        dbFile = path.join(dir, 'app.db');
+        const db = new Database(dbFile);
+        db.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
+          INSERT INTO users (name) VALUES ('ada'), ('bob');`);
+        db.close();
+        getDb().prepare('DELETE FROM sql_connections').run();
+      });
+
+      afterEach(() => {
+        getDb().prepare('DELETE FROM sql_connections').run();
+        fs.rmSync(dir, { recursive: true, force: true });
+      });
+
+      /** Save a SQLite connection to the test file. */
+      const sqlite = async (readOnly) =>
+        (await createConnection({ name: 'App DB', type: 'sqlite', path: dbFile, readOnly })).connection;
+
+      /** The parsed answer of a tool call that worked. */
+      const answer = (result) => {
+        expect(result.isError, result.content[0].text).to.not.equal(true);
+        return JSON.parse(result.content[0].text);
+      };
+
+      it('reads by default and keeps write_database off', async () => {
+        const key = enableServer();
+        const names = (await rpc(key, 'tools/list')).body.result.tools.map((tool) => tool.name);
+        expect(names).to.include.members(['list_databases', 'query_database']);
+        expect(names).to.not.include('write_database');
+      });
+
+      it('lists the connections without passwords, and says which tools can use', async () => {
+        const key = enableServer();
+        await sqlite(true);
+        await createConnection({
+          name: 'Shop',
+          type: 'postgres',
+          host: 'db.internal',
+          user: 'shop',
+          password: 'pg-secret',
+          rememberPassword: 'never',
+        });
+        const result = await callTool(key, 'list_databases');
+        expect(result.content[0].text).to.not.contain('pg-secret');
+        const { connections } = answer(result);
+        const byName = Object.fromEntries(connections.map((c) => [c.name, c]));
+        expect(byName['App DB']).to.include({ type: 'sqlite', path: dbFile, readOnly: true, usableByTools: true });
+        expect(byName.Shop).to.include({ type: 'postgres', host: 'db.internal', usableByTools: false });
+
+        const refused = await callTool(key, 'query_database', { connection: 'shop', sql: 'SELECT 1' });
+        expect(refused.isError).to.equal(true);
+        expect(refused.content[0].text).to.contain('keeps no password');
+      });
+
+      it('names the tables and columns of a connection', async () => {
+        const key = enableServer();
+        await sqlite(true);
+        const { connection, schemas } = answer(await callTool(key, 'list_databases', { connection: 'app db' }));
+        expect(connection.name).to.equal('App DB');
+        expect(schemas[0].tables).to.deep.equal([
+          {
+            name: 'users',
+            columns: [
+              { name: 'id', type: 'INTEGER' },
+              { name: 'name', type: 'TEXT' },
+            ],
+          },
+        ]);
+      });
+
+      it('query_database reads rows and refuses a statement that writes', async () => {
+        const key = enableServer();
+        const { id } = await sqlite(false);
+        const rows = answer(
+          await callTool(key, 'query_database', {
+            connection: id,
+            sql: 'SELECT id, name FROM users ORDER BY id',
+            limit: 1,
+          }),
+        );
+        expect(rows.rows).to.deep.equal([[1, 'ada']]);
+        expect(rows.truncated).to.equal(true);
+        expect(rows).to.not.have.property('editable');
+
+        const write = await callTool(key, 'query_database', {
+          connection: id,
+          sql: "DELETE FROM users WHERE name = 'bob'",
+        });
+        expect(write.isError).to.equal(true);
+        expect(write.content[0].text).to.contain('write_database');
+        const unknown = await callTool(key, 'query_database', { connection: 'nope', sql: 'SELECT 1' });
+        expect(unknown.content[0].text).to.contain('Connection not found: nope');
+      });
+
+      it('write_database changes data once it is on, but not over a read-only connection', async () => {
+        const key = enableServer();
+        setToolOverrides({ write_database: true });
+        const tools = (await rpc(key, 'tools/list')).body.result.tools;
+        expect(tools.find((tool) => tool.name === 'write_database').annotations.destructiveHint).to.equal(true);
+
+        await sqlite(false);
+        const done = answer(
+          await callTool(key, 'write_database', {
+            connection: 'App DB',
+            sql: "UPDATE users SET name = 'eve' WHERE id = 2",
+          }),
+        );
+        expect(done.affected).to.equal(1);
+
+        getDb().prepare('DELETE FROM sql_connections').run();
+        await sqlite(true);
+        const refused = await callTool(key, 'write_database', { connection: 'App DB', sql: 'DELETE FROM users' });
+        expect(refused.isError).to.equal(true);
+        expect(refused.content[0].text).to.contain('read only');
+
+        const check = new Database(dbFile, { readonly: true });
+        expect(check.prepare('SELECT name FROM users ORDER BY id').pluck().all()).to.deep.equal(['ada', 'eve']);
+        check.close();
       });
     });
 

@@ -9,6 +9,7 @@ import { PREFERENCE_KEYS, readPreference, writePreference } from '../../services
 import {
   MAX_TABS,
   ROW_LIMITS,
+  cellEditRequest,
   cleanStatement,
   completionSchema,
   nextQueryName,
@@ -18,6 +19,7 @@ import {
   statementAt,
   tabTitle,
   tableQuery,
+  withCell,
 } from '../../services/sql.js';
 import { Play, Plus, X } from '../Icon.jsx';
 import ConnectionTree from './ConnectionTree.jsx';
@@ -297,6 +299,47 @@ export default function SqlExplorer({ onCsrfRefresh }) {
     }
     // A finished write may have changed tables, so the tree is read again.
     if (result.status === 'ok' && confirmWrite) loadSchema(connection, database);
+  };
+
+  /**
+   * Change one cell of a tab's result in the database, and in the result
+   * once the database took it.
+   *
+   * @param {string} tabId
+   * @param {number} row
+   * @param {number} column
+   * @param {string} value
+   * @returns {Promise<string|null>} What went wrong, or null.
+   */
+  const editCell = async (tabId, row, column, value) => {
+    const tabRun = runs[tabId];
+    const connection = tabRun ? byId.get(tabRun.connectionId) : null;
+    if (!connection || !tabRun.result?.editable) return 'Run the query again.';
+    let answer;
+    try {
+      const payload = await fetchWithCsrf(`/api/sql/connections/${connection.id}/cell`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...cellEditRequest(tabRun.result, row, column, value),
+          password: passwordsRef.current[connection.id],
+          ...(tabRun.database ? { database: tabRun.database } : {}),
+        }),
+        onCsrfRefresh,
+      });
+      answer = payload.result;
+    } catch (editError) {
+      return editError.message;
+    }
+    if (answer.status === 'password') return 'The connection needs its password. Run the query again to enter it.';
+    if (answer.status !== 'ok') return [answer.error, answer.detail].filter(Boolean).join(' ');
+    setRuns((prev) => {
+      const current = prev[tabId];
+      // A newer run replaced the result meanwhile.
+      if (current?.at !== tabRun.at || !current.result) return prev;
+      return { ...prev, [tabId]: { ...current, result: withCell(current.result, row, column, answer.value) } };
+    });
+    return null;
   };
 
   /** Run the selection, or the statement at the cursor, of the open tab. */
@@ -583,6 +626,8 @@ export default function SqlExplorer({ onCsrfRefresh }) {
 
             <ResultPanel
               run={run}
+              readOnly={run ? (byId.get(run.connectionId)?.readOnly ?? true) : true}
+              onEditCell={(row, column, value) => editCell(activeTab.id, row, column, value)}
               onConfirmWrite={() => {
                 const connection = byId.get(run.connectionId);
                 if (connection) {

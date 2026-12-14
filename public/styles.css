@@ -2499,6 +2499,54 @@ h4 {
   color: var(--muted);
   font-style: italic;
 }
+.sql-grid td.sql-grid-edit {
+  min-width: 18rem;
+  max-width: 36rem;
+  padding: var(--s-1);
+  overflow: visible;
+  white-space: normal;
+  vertical-align: top;
+  background: var(--bg-2);
+}
+.sql-cell-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: var(--s-1) var(--s-2);
+  border: 0.0625rem solid var(--accent-line);
+  border-radius: var(--r-1);
+  background: var(--bg-0);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.4;
+  resize: none;
+}
+.sql-cell-input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+.sql-cell-input[aria-invalid='true'] {
+  border-color: var(--critical);
+}
+.sql-cell-input[readonly] {
+  color: var(--text-dim);
+}
+.sql-cell-hint,
+.sql-cell-error {
+  margin: var(--s-1) 0 0;
+  font-family: var(--font-ui);
+  font-size: 0.6875rem;
+}
+.sql-cell-hint {
+  color: var(--muted);
+}
+.sql-cell-error {
+  color: var(--critical);
+}
+.sql-result-notice {
+  color: var(--warning);
+}
 .sql-messages {
   display: flex;
   gap: var(--s-2);
@@ -4648,6 +4696,65 @@ h4 {
     margin-top: var(--s-2);
   }
 }
+/* ── Sign-in ────────────────────────────────────────────────────────────── */
+.identity-check {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-4);
+  border: 0.0625rem solid var(--accent-line);
+  border-radius: var(--r-1);
+  background: var(--bg-2);
+}
+.identity-check-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.identity-check-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.identity-check-password {
+  display: flex;
+  gap: var(--s-2);
+}
+.identity-check-password .input {
+  width: 14rem;
+}
+.identity-check-error {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--critical);
+}
+.passkey-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: var(--s-2) var(--s-3);
+}
+.passkey-row + .passkey-row {
+  border-top: 0.0625rem solid var(--border);
+}
+.passkey-name {
+  font-size: 0.8125rem;
+  color: var(--text);
+}
+.passkey-add {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-2);
+}
+.passkey-add .field {
+  flex: 1;
+}
 /* ── Deploy modal ───────────────────────────────────────────────────────────
    A form only: where the code comes from, how to build and start it, then the
    optional groups folded behind a summary of their current value. Next to it
@@ -5480,8 +5587,31 @@ h4 {
   height: 2.375rem;
   margin-top: var(--s-1);
 }
+.login-or {
+  display: block;
+  width: 100%;
+  margin: var(--s-4) 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-align: center;
+}
+button.login-or {
+  cursor: pointer;
+}
+button.login-or:hover,
+button.login-or:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
+}
+.login-form--after-passkey {
+  margin-top: var(--s-3);
+}
 .login-message {
-  margin: 0;
+  margin: var(--s-4) 0 0;
   min-height: 2.5em;
   font-size: 0.8125rem;
   line-height: 1.5;

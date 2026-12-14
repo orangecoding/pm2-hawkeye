@@ -35,10 +35,10 @@
 - **Secure by default** - passkey sign-in (the password can be turned off), scrypt password hashing, CSRF protection, rate limiting, CSP headers
 - **Single WebSocket connection** - process list, live stats, log lines and deploy progress share one multiplexed stream; only stored history is refreshed over HTTP
 - **Alerting** - webhook and ntfy notifications when monitored processes log errors, with per-process mute and throttle support
-- **MCP server** - let Claude Code and other AI agents read logs and metrics, restart processes and deploy apps, with a rotatable key and a switch per tool
+- **MCP server** - let Claude Code and other AI agents read logs and metrics, query your databases, restart processes and deploy apps, with a rotatable key and a switch per tool
 - **Backup and restore** - encrypted backups of deployments (configuration, env file, shared data) and of PM2-Hawkeye's own settings, by hand, on a schedule or over MCP
 - **Host processes** - a live, htop-like table of every process on the machine, with SIGTERM / SIGKILL for the ones PM2-Hawkeye's user owns
-- **SQL Explorer** - browse and query PostgreSQL and SQLite databases, read only by default, with query tabs kept in the browser
+- **SQL Explorer** - browse, query and edit PostgreSQL and SQLite databases right on the server: double-click a cell to change it, type-checked before it is written. Read only by default, query tabs kept in the browser, and open to AI agents over MCP
 - **Dark-mode UI** - clean, responsive dashboard that works on desktop and mobile
 
 ### How the dashboard is laid out
@@ -97,9 +97,17 @@ Linux reads `/proc`, macOS and the BSDs ask `ps`. Windows is not supported.
 
 ## Screenshots
 
-| Login | Main View |
+| Host | Process with its live log |
 |---|---|
-| ![Screenshot showing the login page](docs/screen1.png) | ![Screenshot showing the main view](docs/screen2.png) |
+| ![The Host page with the attention list, host charts and the live table of system processes](docs/screen-host.png) | ![A process with its live log, levels colored, a stack trace kept together](docs/screen-process.png) |
+
+| SQL Explorer | Login |
+|---|---|
+| ![The SQL Explorer with a table open and one cell being edited in place](docs/screen-sql.png) | ![The login page](docs/screen-login.jpg) |
+
+The new **SQL Explorer** sits right in the sidebar: connect to a PostgreSQL
+server or a SQLite file on the machine, browse its tables, run queries, and
+double-click a cell to change it. See [SQL Explorer](#sql-explorer).
 
 ---
 
@@ -731,6 +739,36 @@ PM2-Hawkeye asks before it runs one. PostgreSQL runs reads in a read only
 transaction, so the database itself enforces it. Every confirmed write is
 written to PM2-Hawkeye's log.
 
+### Editing cells
+
+Double-click a cell to change it in place. **Enter** writes it to the
+database, **Shift+Enter** adds a line, **Esc** cancels. That works when the
+result comes from one table and holds its primary key, as the
+`SELECT * FROM ...` behind a click on a table in the tree always does.
+Computed columns, joins and views stay read only, and so does every cell of a
+read only connection; a double-click there says why.
+
+Nothing is written before the new value passed a check. PostgreSQL parses it
+as the column's type and refuses what does not fit. SQLite stores almost
+anything in any column, so PM2-Hawkeye checks the declared type itself: whole
+numbers for `INTEGER`, numbers for `REAL` and `NUMERIC`, `true`, `false`, `1`
+or `0` for `BOOLEAN`, valid JSON for `JSON`. A cell that held a JSON object or
+array has to stay valid JSON, whatever its column type, which covers the
+settings tables that keep JSON in a `TEXT` column. The new value is written
+only while the cell still holds the value the grid shows, so an edit never
+overwrites a change someone made after the query ran. Every edit is written
+to PM2-Hawkeye's log.
+
+### For AI agents
+
+The MCP server reaches the same connections. `list_databases` lists them and
+shows what one holds (databases, tables, columns), `query_database` runs a
+statement that only reads. Both are on by default, like every read tool.
+`write_database` runs statements that change data and is off until you turn it
+on. Agents only use connections saved here and never see a password, so a
+connection whose password PM2-Hawkeye does not keep is out of their reach, and
+a read only connection refuses their writes as well. See [Tools](#tools).
+
 SQL connections are not part of a backup.
 
 ## MCP server
@@ -783,6 +821,8 @@ Read tools are on by default. Write and destructive tools are off until you turn
 | `get_deployment_status` | read | Kind, status, stage, output tail and open question of the latest deploy, rollback or restart run |
 | `list_actions` | read | Custom actions a process registered |
 | `get_log_level` | read | Current log level of a process that supports it |
+| `list_databases` | read | The SQL Explorer connections (never their passwords), or the databases, tables and columns of one |
+| `query_database` | read | Run a statement that only reads on a SQL Explorer connection. PostgreSQL runs it in a read only transaction |
 | `restart_process`, `stop_process`, `start_process` | write | PM2 lifecycle |
 | `set_monitoring` | write | Turn stored logs and metrics on or off |
 | `set_log_level` | write | Change the log level of a running process |
@@ -796,6 +836,7 @@ Read tools are on by default. Write and destructive tools are off until you turn
 | `create_backup` | write | Make an encrypted backup in the backup folder: everything, named deployments, or only the Hawkeye settings. Answers with file name, size and contents. Agents can create backups, never read, download or restore them |
 | `delete_process` | destructive | Remove a process, optionally with its deployment and directory |
 | `delete_deployment` | destructive | Delete a deployment record |
+| `write_database` | destructive | Run a statement that changes data or the schema on a SQL Explorer connection that is not read only. Cannot be undone |
 
 Deploys run in the background. The agent starts one, then follows it with `get_deployment_status`, which reads a run log the server keeps in memory for the latest run of every deployment.
 
@@ -833,7 +874,7 @@ The password is changed on the same page. It needs at least 12 characters and, l
 - **Secure cookies** - `HttpOnly`, `SameSite=Strict`, optional `Secure` flag
 - **MCP access** - off by default, bearer key compared in constant time, write and destructive tools off until enabled one by one
 - **Process signals** - only to processes of PM2-Hawkeye's own user, guarded against a reused PID, and logged
-- **SQL Explorer** - connections are read only until you turn that off, and a write still asks first
+- **SQL Explorer** - connections are read only until you turn that off, a statement that writes still asks first, and a cell edit is written only while the cell still holds the value shown
 
 ---
 

@@ -7,6 +7,8 @@ import { expect } from 'chai';
 import {
   MAX_TABS,
   buildPostgresUrl,
+  cellEditProblem,
+  cellEditRequest,
   cleanStatement,
   completionSchema,
   isNumericType,
@@ -22,6 +24,7 @@ import {
   tableQuery,
   toCsv,
   toTsv,
+  withCell,
 } from '../src/services/sql.js';
 import {
   cpuLevel,
@@ -208,6 +211,43 @@ describe('SQL Explorer helpers', () => {
     ];
     expect(toCsv(columns, rows)).to.equal('id,note\r\n1,plain\r\n2,"a, ""b""\nc"\r\n3,');
     expect(toTsv(columns, rows)).to.equal('id\tnote\n1\tplain\n2\ta, "b" c\n3\t');
+  });
+
+  describe('cell edits', () => {
+    const result = {
+      editable: { schema: 'main', table: 'settings', columns: ['value', 'key', null], key: [1] },
+      rows: [
+        ['{"a":1}', 'mcp.tools', 2],
+        ['urgent', 'priority', 2],
+      ],
+    };
+
+    it('says why a cell cannot be edited', () => {
+      expect(cellEditProblem(result, 0, false)).to.equal(null);
+      expect(cellEditProblem(result, 2, false)).to.match(/computed, not a column of settings/);
+      expect(cellEditProblem(result, 0, true)).to.match(/read only/);
+      expect(cellEditProblem({ editable: null }, 0, false)).to.match(/one table/);
+      expect(cellEditProblem(null, 0, false)).to.match(/one table/);
+    });
+
+    it('sends the key of the row and the value the cell showed', () => {
+      expect(cellEditRequest(result, 1, 0, 'high')).to.deep.equal({
+        schema: 'main',
+        table: 'settings',
+        column: 'value',
+        key: [{ column: 'key', value: 'priority' }],
+        shown: 'urgent',
+        value: 'high',
+      });
+    });
+
+    it('replaces one cell and leaves the old result alone', () => {
+      const next = withCell(result, 1, 0, 'high');
+      expect(next.rows[1]).to.deep.equal(['high', 'priority', 2]);
+      expect(next.rows[0]).to.equal(result.rows[0]);
+      expect(result.rows[1][0]).to.equal('urgent');
+      expect(next.editable).to.equal(result.editable);
+    });
   });
 
   it('knows numeric column types', () => {

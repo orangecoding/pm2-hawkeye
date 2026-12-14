@@ -639,6 +639,65 @@
   font-style: italic;
 }
 
+// A cell open in the editor: as wide as it needs, the reason below it.
+.sql-grid td.sql-grid-edit {
+  min-width: 18rem;
+  max-width: 36rem;
+  padding: var(--s-1);
+  overflow: visible;
+  white-space: normal;
+  vertical-align: top;
+  background: var(--bg-2);
+}
+
+.sql-cell-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: var(--s-1) var(--s-2);
+  border: 0.0625rem solid var(--accent-line);
+  border-radius: var(--r-1);
+  background: var(--bg-0);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.4;
+  // The editor sets its height from the text.
+  resize: none;
+
+  &:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+
+  &[aria-invalid='true'] {
+    border-color: var(--critical);
+  }
+
+  &[readonly] {
+    color: var(--text-dim);
+  }
+}
+
+.sql-cell-hint,
+.sql-cell-error {
+  margin: var(--s-1) 0 0;
+  font-family: var(--font-ui);
+  font-size: 0.6875rem;
+}
+
+.sql-cell-hint {
+  color: var(--muted);
+}
+
+.sql-cell-error {
+  color: var(--critical);
+}
+
+.sql-result-notice {
+  color: var(--warning);
+}
+
 .sql-messages {
   display: flex;
   gap: var(--s-2);
