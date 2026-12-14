@@ -37,15 +37,21 @@
 - **Alerting** - webhook and ntfy notifications when monitored processes log errors, with per-process mute and throttle support
 - **MCP server** - let Claude Code and other AI agents read logs and metrics, restart processes and deploy apps, with a rotatable key and a switch per tool
 - **Backup and restore** - encrypted backups of deployments (configuration, env file, shared data) and of PM2-Hawkeye's own settings, by hand, on a schedule or over MCP
+- **Host processes** - a live, htop-like table of every process on the machine, with SIGTERM / SIGKILL for the ones PM2-Hawkeye's user owns
+- **SQL Explorer** - browse and query PostgreSQL and SQLite databases, read only by default, with query tabs kept in the browser
 - **Dark-mode UI** - clean, responsive dashboard that works on desktop and mobile
 
 ### How the dashboard is laid out
 
-With nothing selected you see the **Overview**: a "Needs attention" list
+With nothing selected you see the **Host** page: a "Needs attention" list
 (errored processes, failed or waiting deployments, a host running out of CPU,
-RAM, or disk) followed by the host CPU, RAM, and disk charts. The Overview entry
-at the top of the sidebar, the logo, and the host readout in the top bar all
-lead back to it.
+RAM, or disk), the host CPU, RAM, and disk charts, and a live table of the
+system processes. The Host entry at the top of the sidebar, the logo, and the
+host readout in the top bar all lead back to it. Below it sits the
+**SQL Explorer** (see [SQL Explorer](#sql-explorer)).
+
+The button left of the logo folds the sidebar to a narrow rail of icons. The
+browser remembers that choice.
 
 Pick a process in the sidebar, then work on it in one of its tabs. Every
 per-process function lives in exactly one of them.
@@ -68,6 +74,24 @@ Process charts show the last 180 stored samples, and a sample is only stored
 when its value changed, so a steady process reaches further back. The host
 charts cover the full retention window (`METRICS_RETENTION_MS`, 24 hours by
 default), averaged into five-minute buckets.
+
+### System processes
+
+The table under the host charts lists every process on the machine, like
+htop: PID, user, CPU and memory, resident size, state, CPU time and the
+command line. It updates every two seconds while the Host page is open and
+nothing of it is stored. Pause stops the updates, the filter matches PID,
+user, command and PM2 name, and a click on a column header sorts by it. PM2
+apps carry a tag that opens the process, and PM2-Hawkeye itself and the PM2
+daemon are marked as such.
+
+Kill asks first and sends SIGTERM, or SIGKILL as the harder choice. It only
+works for processes that belong to the user PM2-Hawkeye runs as (root may
+signal every process); the others are shown but their button is disabled. A
+process that ended in the meantime, or whose PID now belongs to another
+process, is left alone. Every signal sent is written to PM2-Hawkeye's log.
+
+Linux reads `/proc`, macOS and the BSDs ask `ps`. Windows is not supported.
 
 ---
 
@@ -427,6 +451,13 @@ npm run format        # write
 npm run format:check  # check only
 ```
 
+The PostgreSQL tests of the SQL Explorer only run against a real server. Point
+them at a throwaway database (they create and drop their own tables):
+
+```bash
+HAWKEYE_TEST_POSTGRES=postgresql://user:password@localhost:5432/scratch npm test
+```
+
 ---
 
 ## 🔔 Alerting
@@ -663,6 +694,43 @@ A large upload takes a while. PM2-Hawkeye gives a request up to four hours. Behi
 
 ---
 
+## SQL Explorer
+
+A small database client in the sidebar, below Host. Connections sit on the
+left with their schemas, tables, views and columns; queries run in tabs on the
+right. The tabs and their SQL stay in the browser, not on the server.
+
+### Connections
+
+**PostgreSQL** takes host, port, user, password and database, or a
+`postgresql://` URL that fills them in, plus an SSL mode (`disable`,
+`require`, `verify-full`). The database is only where it starts: the tree
+lists every database on the server the user may connect to, and each query
+tab picks its own in the toolbar. The password can be remembered always (stored in
+PM2-Hawkeye's database in plain text, like the MCP key), until PM2-Hawkeye
+restarts (kept in memory), or never (you are asked for it when needed). Use a
+database user with only the rights you need.
+
+**SQLite** points at a database file on the server. The dialog suggests the
+SQLite files in the shared paths of your deployments and lets you browse the
+server's folders, showing only folders and SQLite files.
+
+### Running queries
+
+Run (`Ctrl`/`⌘` + `Enter`) sends the statement under the cursor, or the
+selection, one statement at a time. Results show up to the row limit picked in
+the toolbar (500 by default, at most 10 000) and can be copied for a
+spreadsheet or saved as CSV. A query stops after 30 seconds. SQLite queries run
+in a worker thread, so a slow one never blocks PM2-Hawkeye.
+
+New connections are **read only**. A statement that changes data is refused
+until you turn that off in the connection's settings, and even then
+PM2-Hawkeye asks before it runs one. PostgreSQL runs reads in a read only
+transaction, so the database itself enforces it. Every confirmed write is
+written to PM2-Hawkeye's log.
+
+SQL connections are not part of a backup.
+
 ## MCP server
 
 PM2-Hawkeye has a built-in [MCP](https://modelcontextprotocol.io) server, so an AI agent such as Claude Code can look at your processes, read their logs and metrics, and, if you allow it, restart processes and deploy apps. It is off until you turn it on.
@@ -743,6 +811,8 @@ The key is stored in the database in plain text so the settings page can always 
 - **Timing-attack mitigation** - constant-time credential comparison with a minimum response delay
 - **Secure cookies** - `HttpOnly`, `SameSite=Strict`, optional `Secure` flag
 - **MCP access** - off by default, bearer key compared in constant time, write and destructive tools off until enabled one by one
+- **Process signals** - only to processes of PM2-Hawkeye's own user, guarded against a reused PID, and logged
+- **SQL Explorer** - connections are read only until you turn that off, and a write still asks first
 
 ---
 

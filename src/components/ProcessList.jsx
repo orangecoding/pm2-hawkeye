@@ -6,7 +6,8 @@
 import React, { useMemo, useState } from 'react';
 import { formatBytes } from '../services/format.js';
 import { deploymentKey, offlineStatus, versionLabel } from '../services/deployment.js';
-import { GitBranch, MagnifyingGlass, Record, SquaresFour } from './Icon.jsx';
+import { SQL_EXPLORER_KEY } from '../services/views.js';
+import { Cpu, Database, GitBranch, List, MagnifyingGlass, Record } from './Icon.jsx';
 
 /** Tag shown on a not-running process, by PM2 status. */
 const STATUS_TAGS = {
@@ -83,8 +84,12 @@ function Row({ rowKey, name, dot, isRunning, isSelected, isDeployed, version, me
 }
 
 /**
- * Sidebar: the Overview entry, then every process grouped into Running and
- * Not running. It is the only process list in the app.
+ * Sidebar: the Host and SQL Explorer entries, then every process grouped into
+ * Running and Not running. It is the only PM2 process list in the app.
+ *
+ * Collapsed (desktop only, see `.app-shell[data-sidebar='collapsed']`) it is
+ * a rail of icons: the two entries and a button with the number of processes
+ * that unfolds the sidebar again. The mobile drawer always shows it whole.
  *
  * Deployments that have no PM2 process (a first deploy that failed or is still
  * running, or a deployed app removed from PM2 by hand) are ordinary rows in
@@ -102,8 +107,11 @@ function Row({ rowKey, name, dot, isRunning, isSelected, isDeployed, version, me
  *   offlineDeployments: object[],
  *   attentionCount: number,
  *   drawerOpen?: boolean,
- * }} props - `selection` is null while the Overview shows, a pm_id or orphan
- *   name for a process, or a `deployment:<id>` key for an offline deployment.
+ *   collapsed?: boolean,
+ *   onExpand?: () => void,
+ * }} props - `selection` is null while the Host page shows, a pm_id or orphan
+ *   name for a process, a `deployment:<id>` key for an offline deployment, or
+ *   SQL_EXPLORER_KEY.
  *   `deployedVersions` maps the PM2 name of every app Hawkeye deployed to
  *   the label of its live version, null while it is unknown.
  */
@@ -115,6 +123,8 @@ export default function ProcessList({
   offlineDeployments = [],
   attentionCount,
   drawerOpen = false,
+  collapsed = false,
+  onExpand,
 }) {
   const [filter, setFilter] = useState('');
   const selectedStr = String(selection);
@@ -157,6 +167,11 @@ export default function ProcessList({
     return { running: rows.filter((r) => r.isRunning), notRunning: rows.filter((r) => !r.isRunning) };
   }, [processes, offlineDeployments, deployedVersions, query]);
 
+  const runningCount = processes.filter((p) => String(p.status ?? '').toLowerCase() === 'online').length;
+  const hasBroken =
+    processes.some((p) => STATUS_TAGS[String(p.status ?? '').toLowerCase()]?.tone === 'critical') ||
+    offlineDeployments.some((d) => offlineStatus(d) === 'broken');
+
   /**
    * Render one titled group of rows.
    *
@@ -195,10 +210,12 @@ export default function ProcessList({
           type="button"
           className={`sidebar-nav-item${selection == null ? ' active' : ''}`}
           aria-current={selection == null ? 'page' : undefined}
+          aria-label="Host"
+          title={collapsed ? 'Host' : undefined}
           onClick={() => onSelect(null)}
         >
-          <SquaresFour size={15} />
-          Overview
+          <Cpu size={15} />
+          <span className="sidebar-nav-label">Host</span>
           {attentionCount > 0 && (
             <span
               className="sidebar-nav-badge"
@@ -208,7 +225,30 @@ export default function ProcessList({
             </span>
           )}
         </button>
+        <button
+          type="button"
+          className={`sidebar-nav-item${selection === SQL_EXPLORER_KEY ? ' active' : ''}`}
+          aria-current={selection === SQL_EXPLORER_KEY ? 'page' : undefined}
+          aria-label="SQL Explorer"
+          title={collapsed ? 'SQL Explorer' : undefined}
+          onClick={() => onSelect(SQL_EXPLORER_KEY)}
+        >
+          <Database size={15} />
+          <span className="sidebar-nav-label">SQL Explorer</span>
+        </button>
       </nav>
+
+      <button
+        type="button"
+        className="sidebar-rail-processes"
+        aria-label={`Show the ${total} processes`}
+        title={`Processes: ${runningCount} running, ${total - runningCount} not running`}
+        onClick={onExpand}
+      >
+        <List size={15} />
+        <span className="num">{total}</span>
+        {hasBroken && <span className="sidebar-rail-dot" />}
+      </button>
 
       <div className="sidebar-head">
         <div className="sidebar-head-row">

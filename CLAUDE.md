@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-pm2-hawkeye is a modern, real-time web dashboard for PM2 processes. It provides live process monitoring (CPU, memory, uptime, restart count), real-time log streaming (stdout + stderr merged and sorted chronologically), one-click process restart with confirmation, and support for triggering PM2 custom actions (`axm_actions`). All real-time data (process list, live stats, log lines, deploy progress) flows over one WebSocket, no SSE; stored history (metrics, host metrics, deployments) is refreshed over HTTP on a timer.
+pm2-hawkeye is a modern, real-time web dashboard for PM2 processes. It provides live process monitoring (CPU, memory, uptime, restart count), real-time log streaming (stdout + stderr merged and sorted chronologically), one-click process restart with confirmation, and support for triggering PM2 custom actions (`axm_actions`). All real-time data (process list, live stats, log lines, deploy progress, the system process table) flows over one WebSocket, no SSE; stored history (metrics, host metrics, deployments) is refreshed over HTTP on a timer.
 
 The app must run on the same server as the PM2 daemon. It communicates with PM2 via its local API. Remote connections are not supported.
 
@@ -233,15 +233,52 @@ When adding new backend functionality, add corresponding tests. The CI pipeline 
   error. `server.requestTimeout` is four hours for large uploads. The MCP key is only taken from a backup when the
   server has none.
 
+- The Host page lists every OS process (`lib/service/systemProcesses.js`):
+  Linux reads `/proc` and computes CPU % from the delta between two samples,
+  other Unix systems run `ps` with `LC_ALL=C`, Windows answers
+  `supported: false`. The list is pushed over the WS as `system_processes`
+  every 2 s, only while a client has sent `watch_system` (the Host page is
+  open and not paused); the feed stops with the last watcher. Nothing is
+  stored. `annotateSystemProcesses` marks PM2 apps, the PM2 daemon and
+  Hawkeye itself, and `canSignal` is true only for processes of Hawkeye's
+  user (root: all). `POST /api/system/processes/:pid/signal` takes SIGTERM or
+  SIGKILL and the `startedAt` the client saw, and refuses when the PID now
+  belongs to a process started at another time (PID reuse).
+
+- The SQL Explorer (`lib/service/sqlExplorer.js`) keeps its connections in
+  `sql_connections` (migration 014). A password is stored in plain text
+  (`always`), held in memory until restart (`restart`), or sent by the client
+  with each request (`never`, `X-Db-Password` header for the schema). DB
+  outcomes come back as HTTP 200 with `result.status` (`ok`, `error`,
+  `confirm`, `password`, `readonly`); only malformed requests get 4xx, since
+  a 401 would send the client to the login page. Connections are read only by
+  default; a statement that writes answers `confirm` until the client repeats
+  it with `confirmWrite`, and a read only connection answers `readonly`.
+  PostgreSQL (`sqlPostgres.js`) opens one `pg` client per request. The schema
+  of the connection's own database also lists the server's databases; the
+  schema route (`?database=`) and the query route (`database`) take another
+  one, which only replaces the database in the connection parameters. It runs reads
+  inside `BEGIN READ ONLY` (SQLSTATE 25006 means the statement writes) and
+  reads rows with `pg-cursor` up to the limit. SQLite (`sqlSqlite.js`) runs
+  every task in a worker thread (`sqlSqliteWorker.js`, started with
+  `execArgv: []`) that is terminated on timeout, and tells reads from writes
+  by `stmt.readonly`. SQL connections are not part of backups.
+
 ### Frontend structure
 
 The UI follows one path: **pick an object, then act on it.**
 
 ```
 App.jsx                 shell, all state and API calls, selection and tab routing
-├── HostMetrics.jsx     host CPU/RAM/disk readout in the top bar, links to the Overview
-├── ProcessList.jsx     sidebar: Overview entry, running / not running groups
-├── Overview.jsx        home screen (nothing selected): attention list, host charts
+├── HostMetrics.jsx     host CPU/RAM/disk readout in the top bar, links to the Host page
+├── ProcessList.jsx     sidebar: Host and SQL Explorer entries, running / not running groups, rail when folded
+├── Overview.jsx        Host page (nothing selected): attention list, host charts, system processes
+│   └── SystemProcesses.jsx  live htop-like table, Kill through ConfirmButton
+├── sql/SqlExplorer.jsx SQL Explorer page: connection tree, query tabs, editor, result
+│   ├── ConnectionTree.jsx   connections with schemas, tables, views, columns
+│   ├── ConnectionModal.jsx  new / edit connection (PostgreSQL fields or URL, SQLite file picker)
+│   ├── SqlEditor.jsx        CodeMirror 6 editor with schema completion
+│   └── ResultPanel.jsx      result grid, messages, write confirmation, password prompt
 ├── ProcessHeader.jsx   name, status, live stat strip, Restart + Stop/Start
 │   └── (tabs)
 ├── LogStream.jsx       Logs tab
@@ -257,19 +294,24 @@ App.jsx                 shell, all state and API calls, selection and tab routin
 └── Icon.jsx            re-exports Phosphor icons plus shared defaults
 ```
 
-The selection is `null` (Overview), a PM2 process id or orphan name, or
-`deployment:<id>` for a deployment that has no PM2 process. A process has the
+The selection is `null` (the Host page), a PM2 process id or orphan name,
+`deployment:<id>` for a deployment that has no PM2 process, or a page key
+from `src/services/views.js` (`view:sql` for the SQL Explorer). A process has the
 tabs Logs, Metrics, Deploy (only when Hawkeye deployed it) and Manage; a
 deployment without a process only has Deploy. Deploy progress from the
 WebSocket is kept per deployment id in `deployRuns` (helpers in
 `src/services/deployment.js`, bounded to the five most recent deployments), so
 a run keeps going in the background while another process is open. The
-attention list of the Overview comes from `src/services/attention.js`, the
+attention list of the Host page comes from `src/services/attention.js`, the
 chart math from `src/services/chart.js`, the MCP snippets from
 `src/services/mcp.js`, the wording of the Backup page and its restore overview
 from `src/services/backup.js`. The Backup page opens a restore in place of the
 list (password, overview, progress); those views live in
-`settings/BackupRestore.jsx`, the state and requests stay in `BackupSettings.jsx`. The Settings pages share `CopyButton` and
+`settings/BackupRestore.jsx`, the state and requests stay in `BackupSettings.jsx`.
+The SQL helpers that need no DOM (statement at the cursor, PostgreSQL URLs,
+CSV) live in `src/services/sql.js`, the process table's in
+`src/services/systemProcesses.js`. Preferences that stay in the browser
+(folded sidebar, SQL query tabs) go through `src/services/preferences.js`. The Settings pages share `CopyButton` and
 `Toggle` from `settings/SettingsControls.jsx`. Copy buttons go through `copyText` in
 `src/services/clipboard.js`, which falls back to a selected textarea on plain
 HTTP, where the Clipboard API is missing.

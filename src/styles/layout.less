@@ -12,6 +12,12 @@
   background: var(--bg-0);
 }
 
+/* Folded to the icon rail by the topbar button. The mobile drawer ignores it,
+   see the media query at the end. */
+.app-shell[data-sidebar='collapsed'] {
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+}
+
 /* ── Top bar ────────────────────────────────────────────────────────────── */
 
 .app-topbar {
@@ -76,6 +82,12 @@
   width: 0.0625rem;
   height: 1.25rem;
   background: var(--border);
+  flex-shrink: 0;
+}
+
+// Folds the sidebar on desktop; on mobile the menu button opens the drawer instead.
+.topbar-collapse-btn {
+  margin-left: calc(-1 * var(--s-2));
   flex-shrink: 0;
 }
 
@@ -184,13 +196,15 @@
   // minmax(0, 1fr) rather than 1fr: an fr track takes min-content as its
   // automatic minimum, so a wide toolbar would push the whole shell past the
   // viewport instead of forcing its own children to shrink.
-  .app-shell {
+  .app-shell,
+  .app-shell[data-sidebar='collapsed'] {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
     min-height: 100dvh;
   }
 
   .topbar-menu-btn { display: flex; }
+  .topbar-collapse-btn { display: none; }
   .topbar-drawer-overlay { display: block; }
 
   .app-topbar {

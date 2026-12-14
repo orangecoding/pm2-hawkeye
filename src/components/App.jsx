@@ -19,6 +19,8 @@ import DeployModal from './DeployModal.jsx';
 import DeployPanel from './DeployPanel.jsx';
 import HostMetrics from './HostMetrics.jsx';
 import Overview from './Overview.jsx';
+import SqlExplorer from './sql/SqlExplorer.jsx';
+import { SQL_EXPLORER_KEY, isViewKey } from '../services/views.js';
 import { buildAttentionItems } from '../services/attention.js';
 import {
   deployTabDot,
@@ -29,7 +31,8 @@ import {
   startRun,
   versionLabel,
 } from '../services/deployment.js';
-import { IconContext, ICON_DEFAULTS, Eye, GearSix, List, Plus, SignOut } from './Icon.jsx';
+import { PREFERENCE_KEYS, readPreference, writePreference } from '../services/preferences.js';
+import { IconContext, ICON_DEFAULTS, Eye, GearSix, List, Plus, SidebarSimple, SignOut } from './Icon.jsx';
 
 /**
  * Key that identifies a process row: its pm_id, or its name for an orphan,
@@ -44,17 +47,18 @@ function processKey(item) {
 
 /**
  * Keep the current process selection while the process is still in the list,
- * otherwise fall back to the Overview (null).
+ * otherwise fall back to the Host page (null).
  *
  * Deployment keys are left alone here: they are checked against the
- * deployment list instead, see the effect that follows `selection`.
+ * deployment list instead, see the effect that follows `selection`. Page
+ * keys such as the SQL Explorer's always stay.
  *
  * @param {object[]} items - Process list rows.
  * @param {number|string|null} prev - Current selection.
  * @returns {number|string|null}
  */
 function keepSelection(items, prev) {
-  if (prev == null || deploymentIdFromKey(prev)) return prev;
+  if (prev == null || deploymentIdFromKey(prev) || isViewKey(prev)) return prev;
   return items.some((item) => String(processKey(item)) === String(prev)) ? prev : null;
 }
 
@@ -95,9 +99,9 @@ export default function App() {
   const [csrfToken, setCsrfToken] = useState(null);
   const [processes, setProcesses] = useState([]);
   /**
-   * What the content area shows: null for the Overview, a pm_id (or the name
-   * of an orphan) for a process, or `deployment:<id>` for a deployment without
-   * a PM2 process.
+   * What the content area shows: null for the Host page, a pm_id (or the name
+   * of an orphan) for a process, `deployment:<id>` for a deployment without
+   * a PM2 process, or SQL_EXPLORER_KEY.
    *
    * @type {[number|string|null, React.Dispatch<number|string|null>]}
    */
@@ -141,6 +145,19 @@ export default function App() {
   /** @type {[object|null, React.Dispatch<object|null>]} deployment record being edited, or null */
   const [editingDeployment, setEditingDeployment] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  /** Whether the sidebar is folded to its icon rail, remembered in this browser. */
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
+    readPreference(PREFERENCE_KEYS.sidebarCollapsed, false),
+  );
+  /**
+   * The latest `system_processes` message: every process of the machine,
+   * shown on the Host page. Null until the first one arrived.
+   *
+   * @type {[object|null, React.Dispatch<object|null>]}
+   */
+  const [systemSnapshot, setSystemSnapshot] = useState(null);
+  /** Paused stops the system process feed, so the table holds still. */
+  const [systemPaused, setSystemPaused] = useState(false);
   /** @type {[Set<string>, React.Dispatch<Set<string>>]} active log level filters */
   const [logFilters, setLogFilters] = useState(new Set(['info', 'warn', 'error']));
   const [logSearch, setLogSearch] = useState('');
@@ -173,10 +190,12 @@ export default function App() {
   const pausedBufferRef = useRef([]);
   /** Mirrors `selection` for handlers that must not wait for a re-render. */
   const selectionRef = useRef(null);
+  /** Whether this client asked for the system processes, read in the WebSocket handler. */
+  const systemWatchRef = useRef(false);
 
   // Process-scoped requests and WebSocket subscriptions only ever see a
-  // process key; a deployment key means no process is selected.
-  const selectedProcessId = deploymentIdFromKey(selection) ? null : selection;
+  // process key; a deployment or page key means no process is selected.
+  const selectedProcessId = deploymentIdFromKey(selection) || isViewKey(selection) ? null : selection;
   const selectedDeploymentId = deploymentIdFromKey(selection);
 
   /**
@@ -327,6 +346,9 @@ export default function App() {
           } else if (type === 'restore_progress') {
             setRestoreState(data);
             if (!data.running) loadDeployments();
+          } else if (type === 'system_processes') {
+            // A list still in flight after a pause or leaving the page is dropped.
+            if (systemWatchRef.current) setSystemSnapshot(data);
           }
           // heartbeat and connected are intentionally ignored
         } catch {
@@ -518,6 +540,26 @@ export default function App() {
     return () => controller.abort();
   }, [selectedProcessId, selectedIsOnline, selectedUptime]);
 
+  // The system process feed runs while the Host page is open and not paused,
+  // and is asked for again after a reconnect.
+  const watchSystem = selection == null && !systemPaused;
+  useEffect(() => {
+    systemWatchRef.current = watchSystem;
+    const ws = wsRef.current;
+    if (!wsConnected || ws?.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: watchSystem ? 'watch_system' : 'unwatch_system' }));
+  }, [watchSystem, wsConnected]);
+
+  /**
+   * Fold or unfold the sidebar and remember it in this browser.
+   */
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((collapsed) => {
+      writePreference(PREFERENCE_KEYS.sidebarCollapsed, !collapsed);
+      return !collapsed;
+    });
+  }, []);
+
   // Select again after reconnecting so the server resumes the current stream.
   useEffect(() => {
     const ws = wsRef.current;
@@ -656,6 +698,30 @@ export default function App() {
     setCsrfToken(session.csrfToken);
     return session.csrfToken;
   }, []);
+
+  /**
+   * Send SIGTERM or SIGKILL to a process of the machine. Rejects with the
+   * server's reason when it was refused, after showing it in the banner.
+   *
+   * @param {{ pid: number, startedAt: number }} proc
+   * @param {'SIGTERM'|'SIGKILL'} signal
+   */
+  const onSignalProcess = useCallback(
+    async (proc, signal) => {
+      try {
+        await fetchWithCsrf(`/api/system/processes/${proc.pid}/signal`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ signal, startedAt: proc.startedAt }),
+          onCsrfRefresh: refreshCsrf,
+        });
+      } catch (signalError) {
+        setError(`Could not signal PID ${proc.pid}: ${signalError.message}`);
+        throw signalError;
+      }
+    },
+    [refreshCsrf],
+  );
 
   /**
    * Open the Metrics tab and bring one chart into view.
@@ -1174,7 +1240,9 @@ export default function App() {
   );
 
   let content;
-  if (selectedOfflineDeployment) {
+  if (selection === SQL_EXPLORER_KEY) {
+    content = <SqlExplorer onCsrfRefresh={refreshCsrf} />;
+  } else if (selectedOfflineDeployment) {
     content = (
       <>
         <ProcessHeader offlineDeployment={selectedOfflineDeployment}>
@@ -1289,13 +1357,17 @@ export default function App() {
         onOpenLogs={(key) => select(key, 'logs')}
         onOpenDeployment={openDeployment}
         onShowHost={showHost}
+        systemSnapshot={systemSnapshot}
+        systemPaused={systemPaused}
+        onToggleSystemPause={() => setSystemPaused((paused) => !paused)}
+        onSignalProcess={onSignalProcess}
       />
     );
   }
 
   return (
     <IconContext.Provider value={ICON_DEFAULTS}>
-      <div className="app-shell">
+      <div className="app-shell" data-sidebar={sidebarCollapsed ? 'collapsed' : 'open'}>
         <UpdateBanner />
 
         <header className="app-topbar">
@@ -1307,6 +1379,16 @@ export default function App() {
             onClick={() => setDrawerOpen((o) => !o)}
           >
             <List size={15} weight="bold" />
+          </button>
+          <button
+            className="btn btn--icon topbar-collapse-btn"
+            type="button"
+            title={sidebarCollapsed ? 'Expand the sidebar' : 'Collapse the sidebar'}
+            aria-label={sidebarCollapsed ? 'Expand the sidebar' : 'Collapse the sidebar'}
+            aria-expanded={!sidebarCollapsed}
+            onClick={toggleSidebar}
+          >
+            <SidebarSimple size={16} />
           </button>
 
           <a
@@ -1376,6 +1458,8 @@ export default function App() {
           offlineDeployments={offlineDeployments}
           attentionCount={attentionItems.length}
           drawerOpen={drawerOpen}
+          collapsed={sidebarCollapsed}
+          onExpand={toggleSidebar}
         />
 
         <main className="content">

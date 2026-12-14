@@ -5,10 +5,12 @@
 
 import React from 'react';
 import TimeSeriesChart from './TimeSeriesChart.jsx';
+import SystemProcesses from './SystemProcesses.jsx';
 import { pressure } from './HostMetrics.jsx';
 import { CheckCircle, Warning, WarningCircle } from './Icon.jsx';
 import { findPeak, formatClock } from '../services/chart.js';
 import { formatBytesOf, formatShortDuration } from '../services/format.js';
+import { formatUptime } from '../services/systemProcesses.js';
 
 /**
  * Format a host percentage, rounded like the top bar readout.
@@ -72,9 +74,10 @@ function HostCard({ label, color, samples, current, sub, windowLabel }) {
 }
 
 /**
- * The home screen, shown while nothing is selected: what needs attention, then
- * the host charts. There is deliberately no process table; the sidebar is the
- * only process list.
+ * The home screen, labelled Host and shown while nothing is selected: what
+ * needs attention, the host charts, then every process of the machine (not
+ * only PM2's) like htop. PM2 processes are still listed only in the sidebar;
+ * the table here links to them.
  *
  * @param {{
  *   processes: { status: string }[],
@@ -87,8 +90,13 @@ function HostCard({ label, color, samples, current, sub, windowLabel }) {
  *   onOpenLogs: (processKey: number|string) => void,
  *   onOpenDeployment: (deploymentId: string) => void,
  *   onShowHost: () => void,
+ *   systemSnapshot: object|null,
+ *   systemPaused: boolean,
+ *   onToggleSystemPause: () => void,
+ *   onSignalProcess: (proc: object, signal: 'SIGTERM'|'SIGKILL') => Promise<void>,
  * }} props - `offlineCount` is the number of deployments without a PM2
- *   process, counted as not running.
+ *   process, counted as not running. `systemSnapshot` is the latest
+ *   `system_processes` message, see SystemProcesses.
  */
 export default function Overview({
   processes,
@@ -100,10 +108,15 @@ export default function Overview({
   onOpenLogs,
   onOpenDeployment,
   onShowHost,
+  systemSnapshot,
+  systemPaused,
+  onToggleSystemPause,
+  onSignalProcess,
 }) {
   const total = processes.length + offlineCount;
   const running = processes.filter((p) => String(p.status ?? '').toLowerCase() === 'online').length;
   const windowLabel = formatShortDuration(metricsRetentionMs);
+  const machine = systemSnapshot?.summary ?? null;
   const latest = hostSamples.at(-1) ?? null;
   const series = (key) => hostSamples.map((s) => ({ t: s.sampled_at, v: s[key] })).filter((s) => s.v != null);
   const used = (usedKey, totalKey) =>
@@ -125,9 +138,10 @@ export default function Overview({
   return (
     <div className="overview fade-in">
       <div>
-        <h1 className="overview-title">Overview</h1>
+        <h1 className="overview-title">Host</h1>
         <p className="overview-sub">
-          {total} {total === 1 ? 'process' : 'processes'}. {running} running, {total - running} not running.
+          {machine && `${machine.hostname}, ${machine.cores} cores, up ${formatUptime(machine.uptime)}. `}
+          {total} PM2 {total === 1 ? 'process' : 'processes'}, {running} running, {total - running} not running.
         </p>
       </div>
 
@@ -183,11 +197,9 @@ export default function Overview({
       <section id="host" className="overview-host" aria-labelledby="host-title">
         <div className="section-head">
           <h2 id="host-title" className="card-title">
-            Host
+            Usage
           </h2>
-          <span className="hint">
-            This machine. Sampled every 20 s, kept for {windowLabel}. Hover a chart for exact values.
-          </span>
+          <span className="hint">Sampled every 20 s, kept for {windowLabel}. Hover a chart for exact values.</span>
         </div>
         <div className="host-grid">
           <HostCard
@@ -215,6 +227,24 @@ export default function Overview({
             windowLabel={windowLabel}
           />
         </div>
+      </section>
+
+      <section className="overview-host" aria-labelledby="sysproc-title">
+        <div className="section-head">
+          <h2 id="sysproc-title" className="card-title">
+            System processes
+          </h2>
+          <span className="hint">
+            Every process on this machine, like htop. Refreshed every 2 s, nothing is stored.
+          </span>
+        </div>
+        <SystemProcesses
+          snapshot={systemSnapshot}
+          paused={systemPaused}
+          onTogglePause={onToggleSystemPause}
+          onSignal={onSignalProcess}
+          onOpenProcess={(pmId) => onOpenLogs(pmId)}
+        />
       </section>
     </div>
   );

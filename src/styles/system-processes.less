@@ -1,0 +1,275 @@
+/* ── System processes ───────────────────────────────────────────────────────
+   Every process of the machine on the Host page, like htop: a summary line,
+   filter and owner switch, then a dense table in tabular figures. The header
+   stays put while the rows scroll inside the card.
+   ───────────────────────────────────────────────────────────────────────── */
+
+.sysproc {
+  overflow: hidden;
+}
+
+.sysproc-summary,
+.sysproc-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-3) var(--s-6);
+  padding: var(--s-2) var(--s-4);
+  border-bottom: 0.0625rem solid var(--border);
+}
+
+.sysproc-summary {
+  min-height: 2.75rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+
+  b {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .num {
+    color: var(--text-dim);
+  }
+}
+
+.sysproc-toolbar {
+  gap: var(--s-3);
+}
+
+.sysproc-spacer {
+  flex: 1;
+}
+
+.sysproc-live {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+
+  &[data-paused='true'] {
+    color: var(--warning);
+
+    .conn-dot {
+      background: var(--warning);
+    }
+  }
+}
+
+.sysproc-search {
+  position: relative;
+  flex: 0 1 20rem;
+  min-width: 12rem;
+
+  .input {
+    height: 1.875rem;
+    padding-left: 1.875rem;
+    font-size: 0.75rem;
+  }
+}
+
+.sysproc-search-icon {
+  position: absolute;
+  left: var(--s-3);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.sysproc-scroll {
+  max-height: 30rem;
+  overflow: auto;
+}
+
+.sysproc-table {
+  width: 100%;
+  min-width: 56rem;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: 0.75rem;
+
+  th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 0;
+    border-bottom: 0.0625rem solid var(--border);
+    background: var(--bg-2);
+    color: var(--muted);
+    font-weight: 600;
+    text-align: left;
+
+    > span,
+    > button {
+      display: flex;
+      align-items: center;
+      gap: var(--s-1);
+      width: 100%;
+      padding: var(--s-2) var(--s-3);
+    }
+
+    > button {
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+
+      &:hover {
+        color: var(--text);
+      }
+    }
+
+    &[aria-sort] {
+      color: var(--text);
+    }
+  }
+
+  th.sysproc-right > button {
+    justify-content: flex-end;
+  }
+
+  td {
+    height: 2.125rem;
+    padding: 0 var(--s-3);
+    border-bottom: 0.0625rem solid var(--border);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  tbody tr:hover td {
+    background: var(--bg-3);
+  }
+}
+
+.sysproc-row[data-sent='true'] {
+  opacity: 0.45;
+}
+
+.sysproc-right {
+  text-align: right;
+}
+
+.sysproc-dim {
+  color: var(--text-dim);
+}
+
+.sysproc-muted {
+  color: var(--muted);
+}
+
+/* State column: running is green, a zombie red, the rest muted. */
+.sysproc-table td[data-state] {
+  color: var(--muted);
+}
+
+.sysproc-table td[data-state='R'] {
+  color: var(--success);
+}
+
+.sysproc-table td[data-state='Z'] {
+  color: var(--critical);
+}
+
+.sysproc-cpu {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+
+  .num {
+    width: 2.25rem;
+    text-align: right;
+
+    &[data-level='warn'] {
+      color: var(--warning);
+    }
+    &[data-level='critical'] {
+      color: var(--critical);
+    }
+  }
+}
+
+.sysproc-bar {
+  flex: 1;
+  max-width: 3rem;
+  height: 0.25rem;
+  border-radius: var(--r-1);
+  background: var(--bg-0);
+  overflow: hidden;
+
+  > span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+
+    &[data-level='warn'] {
+      background: var(--warning);
+    }
+    &[data-level='critical'] {
+      background: var(--critical);
+    }
+  }
+}
+
+.sysproc-command {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.sysproc-command-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+}
+
+.sysproc-tag-link {
+  flex-shrink: 0;
+  border: 0;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--border-strong);
+    color: var(--text);
+  }
+}
+
+// The Kill prompt is wider than its column, so it opens leftwards over the
+// command instead of squeezing into the cell.
+.sysproc-action {
+  position: relative;
+  text-align: right;
+  overflow: visible !important;
+
+  .confirm {
+    position: absolute;
+    top: 50%;
+    right: var(--s-3);
+    z-index: 2;
+    transform: translateY(-50%);
+    background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-2);
+    box-shadow: var(--shadow-tooltip);
+    animation: none;
+  }
+}
+
+.sysproc-kill {
+  background: transparent;
+}
+
+.sysproc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-4);
+  border-top: 0.0625rem solid var(--border);
+}
