@@ -29,9 +29,9 @@ import { Readable } from 'node:stream';
 const AT_3AM = Date.UTC(2026, 11, 11, 3, 0, 0);
 
 /** A deployment with shared data in `.shared/<name>/db`. */
-function makeDeployment(name) {
+async function makeDeployment(name) {
   const deployPath = path.join(config.DEPLOY_BASE_DIR, name);
-  createDeployment({
+  await createDeployment({
     pm2Name: name,
     repoUrl: 'https://github.com/example/app.git',
     branch: 'master',
@@ -51,12 +51,11 @@ function makeDeployment(name) {
 describe('backupService', () => {
   let folder;
 
-  beforeEach(() => {
-    const db = getDb();
-    db.prepare('DELETE FROM deployments').run();
-    db.prepare('DELETE FROM alerting_settings').run();
+  beforeEach(async () => {
+    await getDb().run('DELETE FROM deployments');
+    await getDb().run('DELETE FROM alerting_settings');
     folder = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-backups-'));
-    assert.equal(saveBackupSettings({ folder }).ok, true);
+    assert.equal((await saveBackupSettings({ folder })).ok, true);
   });
 
   afterEach(() => {
@@ -70,7 +69,7 @@ describe('backupService', () => {
   });
 
   it('leaves the mode of a backup folder that already exists', async () => {
-    setBackupPassword('correct horse');
+    await setBackupPassword('correct horse');
     fs.chmodSync(folder, 0o755);
     const result = await createBackup({ deployments: [], settings: true, trigger: 'manual' });
     assert.equal(result.ok, true, result.error);
@@ -78,29 +77,29 @@ describe('backupService', () => {
   });
 
   it('creates a missing backup folder for its owner only', async () => {
-    setBackupPassword('correct horse');
+    await setBackupPassword('correct horse');
     const nested = path.join(folder, 'nested');
-    assert.equal(saveBackupSettings({ folder: nested }).ok, true);
+    assert.equal((await saveBackupSettings({ folder: nested })).ok, true);
     const result = await createBackup({ deployments: [], settings: true, trigger: 'manual' });
     assert.equal(result.ok, true, result.error);
     assert.equal(fs.statSync(nested).mode & 0o777, 0o700);
   });
 
   it('refuses a backup of nothing', async () => {
-    setBackupPassword('correct horse');
+    await setBackupPassword('correct horse');
     const result = await createBackup({ deployments: [], settings: false, trigger: 'manual' });
     assert.equal(result.status, 400);
   });
 
   it('refuses a deployment it does not know', async () => {
-    setBackupPassword('correct horse');
+    await setBackupPassword('correct horse');
     const result = await createBackup({ deployments: ['nope'], settings: false, trigger: 'manual' });
     assert.deepEqual(result, { ok: false, status: 400, error: 'Deployment "nope" not found.' });
   });
 
   it('writes a file named by time and trigger, mode 600, that unpacks', async () => {
-    setBackupPassword('correct horse');
-    makeDeployment('app_a');
+    await setBackupPassword('correct horse');
+    await makeDeployment('app_a');
     const result = await createBackup(
       { deployments: ['app_a'], settings: false, trigger: 'auto' },
       { now: () => AT_3AM },
@@ -117,25 +116,25 @@ describe('backupService', () => {
     } finally {
       fs.rmSync(target, { recursive: true, force: true });
     }
-    assert.deepEqual(fs.readdirSync(stagingRoot()), []);
+    assert.deepEqual(fs.readdirSync(await stagingRoot()), []);
   });
 
   it("'all' means every deployment", async () => {
-    setBackupPassword('correct horse');
-    makeDeployment('app_a');
-    makeDeployment('app_b');
+    await setBackupPassword('correct horse');
+    await makeDeployment('app_a');
+    await makeDeployment('app_b');
     const result = await createBackup({ deployments: 'all', settings: true, trigger: 'manual' });
     assert.deepEqual([...result.backup.deployments].sort(), ['app_a', 'app_b']);
     assert.equal(result.backup.settings, true);
   });
 
   it('lists backups newest first and ignores foreign files, temp files and staging', async () => {
-    setBackupPassword('correct horse');
+    await setBackupPassword('correct horse');
     await createBackup({ deployments: [], settings: true, trigger: 'manual' }, { now: () => AT_3AM });
     await createBackup({ deployments: [], settings: true, trigger: 'mcp' }, { now: () => AT_3AM + 60_000 });
     fs.writeFileSync(path.join(folder, 'notes.txt'), 'x');
     fs.writeFileSync(path.join(folder, 'hawkeye-backup-20261211-040000-auto.hkb.tmp'), 'x');
-    fs.mkdirSync(path.join(stagingRoot(), 'abc'), { recursive: true });
+    fs.mkdirSync(path.join(await stagingRoot(), 'abc'), { recursive: true });
 
     const list = await listBackups();
     assert.deepEqual(
@@ -150,8 +149,8 @@ describe('backupService', () => {
   });
 
   it('keeps the newest N backups after a backup', async () => {
-    setBackupPassword('correct horse');
-    saveBackupSettings({ keep: 2 });
+    await setBackupPassword('correct horse');
+    await saveBackupSettings({ keep: 2 });
     for (let i = 0; i < 4; i += 1) {
       await createBackup({ deployments: [], settings: true, trigger: 'auto' }, { now: () => AT_3AM + i * 1000 });
     }
@@ -162,7 +161,7 @@ describe('backupService', () => {
   });
 
   it('a second backup while one runs gets 409', async () => {
-    setBackupPassword('correct horse');
+    await setBackupPassword('correct horse');
     let release;
     const held = withBackupLock(() => new Promise((resolve) => (release = resolve)));
     const result = await createBackup({ deployments: [], settings: true, trigger: 'manual' });
@@ -174,8 +173,8 @@ describe('backupService', () => {
 
   it('a failing backup leaves no file and no stage folder', async function () {
     if (process.getuid?.() === 0) this.skip();
-    setBackupPassword('correct horse');
-    const db = makeDeployment('app_a');
+    await setBackupPassword('correct horse');
+    const db = await makeDeployment('app_a');
     fs.chmodSync(path.join(db, 'data.txt'), 0o000);
     try {
       const result = await createBackup({ deployments: ['app_a'], settings: false, trigger: 'manual' });
@@ -189,21 +188,21 @@ describe('backupService', () => {
       fs.readdirSync(folder).filter((name) => name !== '.staging'),
       [],
     );
-    assert.deepEqual(fs.readdirSync(stagingRoot()), []);
+    assert.deepEqual(fs.readdirSync(await stagingRoot()), []);
   });
 
-  it('backupFilePath accepts only backup names', () => {
-    assert.equal(backupFilePath('../x.hkb'), null);
-    assert.equal(backupFilePath('hawkeye-backup-x.hkb'), null);
-    assert.equal(backupFilePath('hawkeye-backup-20261211-030000-manual.hkb/../../etc'), null);
+  it('backupFilePath accepts only backup names', async () => {
+    assert.equal(await backupFilePath('../x.hkb'), null);
+    assert.equal(await backupFilePath('hawkeye-backup-x.hkb'), null);
+    assert.equal(await backupFilePath('hawkeye-backup-20261211-030000-manual.hkb/../../etc'), null);
     assert.equal(
-      backupFilePath('hawkeye-backup-20261211-030000-manual.hkb'),
+      await backupFilePath('hawkeye-backup-20261211-030000-manual.hkb'),
       path.join(folder, 'hawkeye-backup-20261211-030000-manual.hkb'),
     );
   });
 
   it('deletes a backup and refuses a name that is none', async () => {
-    setBackupPassword('correct horse');
+    await setBackupPassword('correct horse');
     const { backup } = await createBackup({ deployments: [], settings: true, trigger: 'manual' });
     assert.deepEqual(await deleteBackup(backup.file), { ok: true });
     assert.deepEqual(await listBackups(), []);
@@ -212,14 +211,14 @@ describe('backupService', () => {
 
   it('cleans up temp files and staging left by a stop in the middle', async () => {
     fs.writeFileSync(path.join(folder, 'hawkeye-backup-20261211-030000-auto.hkb.tmp'), 'x');
-    fs.mkdirSync(path.join(stagingRoot(), 'restore-1'), { recursive: true });
-    fs.writeFileSync(path.join(stagingRoot(), 'upload-1.hkb'), 'x');
+    fs.mkdirSync(path.join(await stagingRoot(), 'restore-1'), { recursive: true });
+    fs.writeFileSync(path.join(await stagingRoot(), 'upload-1.hkb'), 'x');
     await cleanupBackupLeftovers();
     assert.deepEqual(
       fs.readdirSync(folder).filter((name) => name !== '.staging'),
       [],
     );
-    assert.deepEqual(fs.readdirSync(stagingRoot()), []);
+    assert.deepEqual(fs.readdirSync(await stagingRoot()), []);
   });
 
   describe('auto backup', () => {
@@ -230,8 +229,8 @@ describe('backupService', () => {
     });
 
     it('backs up everything with trigger auto', async () => {
-      setBackupPassword('correct horse');
-      makeDeployment('app_a');
+      await setBackupPassword('correct horse');
+      await makeDeployment('app_a');
       await runAutoBackup();
       const [backup] = await listBackups();
       assert.equal(backup.trigger, 'auto');
@@ -249,7 +248,7 @@ describe('backupService', () => {
     });
 
     it('skips its run while a backup or restore runs', async () => {
-      setBackupPassword('correct horse');
+      await setBackupPassword('correct horse');
       const sent = [];
       let release;
       const held = withBackupLock(() => new Promise((resolve) => (release = resolve)));
@@ -265,14 +264,14 @@ describe('backupService', () => {
     it('stores an upload in the staging folder', async () => {
       const result = await saveUpload(Readable.from([Buffer.from('backup bytes')]));
       assert.equal(result.ok, true);
-      assert.equal(fs.readFileSync(path.join(stagingRoot(), result.upload), 'utf8'), 'backup bytes');
+      assert.equal(fs.readFileSync(path.join(await stagingRoot(), result.upload), 'utf8'), 'backup bytes');
     });
 
     it('refuses an upload that grows past the limit and keeps no file', async () => {
       const body = Readable.from([Buffer.alloc(8), Buffer.alloc(8)]);
       const result = await saveUpload(body, { maxBytes: 10 });
       assert.deepEqual(result, { ok: false, status: 413, error: 'A backup to restore can be at most 5 GB.' });
-      assert.deepEqual(fs.readdirSync(stagingRoot()), []);
+      assert.deepEqual(fs.readdirSync(await stagingRoot()), []);
     });
 
     it('keeps no file of a body that breaks off', async () => {
@@ -282,7 +281,7 @@ describe('backupService', () => {
         },
       });
       await assert.rejects(saveUpload(body), /aborted/);
-      assert.deepEqual(fs.readdirSync(stagingRoot()), []);
+      assert.deepEqual(fs.readdirSync(await stagingRoot()), []);
     });
 
     it('keeps no file of a body that broke off before it was read', async () => {
@@ -292,7 +291,7 @@ describe('backupService', () => {
       await assert.rejects(saveUpload(body));
       // A file opened late would show up only after the cleanup ran.
       await new Promise((resolve) => setTimeout(resolve, 50));
-      assert.deepEqual(fs.readdirSync(stagingRoot()), []);
+      assert.deepEqual(fs.readdirSync(await stagingRoot()), []);
     });
   });
 });

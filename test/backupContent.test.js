@@ -20,8 +20,8 @@ const deployPath = path.join(config.DEPLOY_BASE_DIR, APP);
 const shared = path.join(config.DEPLOY_BASE_DIR, '.shared', APP);
 
 /** Create the deployment record the tests back up. */
-function makeDeployment({ envFile = '', sharedPaths = ['db'] } = {}) {
-  return createDeployment({
+async function makeDeployment({ envFile = '', sharedPaths = ['db'] } = {}) {
+  return await createDeployment({
     pm2Name: APP,
     repoUrl: 'https://github.com/example/app.git',
     branch: 'master',
@@ -42,11 +42,10 @@ describe('backupContent', () => {
   let stage;
   let envBefore;
 
-  beforeEach(() => {
-    const db = getDb();
-    db.prepare('DELETE FROM deployments').run();
-    db.prepare('DELETE FROM monitored_processes').run();
-    db.prepare('DELETE FROM alerting_settings').run();
+  beforeEach(async () => {
+    await getDb().run('DELETE FROM deployments');
+    await getDb().run('DELETE FROM monitored_processes');
+    await getDb().run('DELETE FROM alerting_settings');
     fs.rmSync(shared, { recursive: true, force: true });
     fs.mkdirSync(path.join(shared, 'db'), { recursive: true });
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-content-'));
@@ -62,7 +61,7 @@ describe('backupContent', () => {
   });
 
   it('copies a SQLite database in WAL mode while another connection writes', async () => {
-    makeDeployment();
+    await makeDeployment();
     const writer = new Database(path.join(shared, 'db', 'listings.db'));
     try {
       writer.pragma('journal_mode = WAL');
@@ -88,7 +87,7 @@ describe('backupContent', () => {
   });
 
   it('copies other files as they are and skips links, naming them in the log', async () => {
-    makeDeployment();
+    await makeDeployment();
     fs.writeFileSync(path.join(shared, 'db', 'notes.json'), '{"a":1}');
     fs.mkdirSync(path.join(shared, 'db', 'sub'));
     fs.writeFileSync(path.join(shared, 'db', 'sub', 'x.txt'), 'x');
@@ -105,7 +104,7 @@ describe('backupContent', () => {
   });
 
   it('writes the manifest and the deployment fields', async () => {
-    makeDeployment();
+    await makeDeployment();
     fs.writeFileSync(path.join(shared, 'db', 'notes.json'), '12345');
 
     const manifest = await stageBackup({ deployments: [APP], settings: false }, stage);
@@ -133,7 +132,7 @@ describe('backupContent', () => {
     const envFile = path.join(tmp, 'env', '.env');
     fs.mkdirSync(path.dirname(envFile));
     fs.writeFileSync(envFile, 'TOKEN=abc\n');
-    makeDeployment({ envFile });
+    await makeDeployment({ envFile });
 
     const manifest = await stageBackup({ deployments: [APP], settings: false }, stage);
 
@@ -143,33 +142,33 @@ describe('backupContent', () => {
   });
 
   it('notes why when the env file comes from the repository', async () => {
-    makeDeployment({ envFile: '.env' });
+    await makeDeployment({ envFile: '.env' });
     const manifest = await stageBackup({ deployments: [APP], settings: false }, stage);
     assert.equal(manifest.deployments[0].envFile.included, false);
     assert.match(manifest.deployments[0].envFile.reason, /repository/);
   });
 
   it('notes a missing env file', async () => {
-    makeDeployment({ envFile: path.join(tmp, 'missing', '.env') });
+    await makeDeployment({ envFile: path.join(tmp, 'missing', '.env') });
     const manifest = await stageBackup({ deployments: [APP], settings: false }, stage);
     assert.equal(manifest.deployments[0].envFile.included, false);
     assert.match(manifest.deployments[0].envFile.reason, /does not exist/);
   });
 
   it('includes the monitoring prefs', async () => {
-    makeDeployment();
-    addMonitored(APP);
-    setAlertIgnorePatterns(APP, ['%timeout%']);
+    await makeDeployment();
+    await addMonitored(APP);
+    await setAlertIgnorePatterns(APP, ['%timeout%']);
     await stageBackup({ deployments: [APP], settings: false }, stage);
     const stored = JSON.parse(fs.readFileSync(path.join(stage, 'deployments', APP, 'deployment.json'), 'utf8'));
     assert.deepEqual(stored.monitoring, { monitored: true, alertsEnabled: true, alertIgnorePatterns: ['%timeout%'] });
   });
 
   it('settings leave out backup.* and auth.* and take every .env key', async () => {
-    setSetting('backup.password', 'correct horse');
-    setSetting('auth.passwordLogin', '0');
-    setSetting('alert.mode', 'all');
-    setSetting('mcp.key', 'secret-mcp-key');
+    await setSetting('backup.password', 'correct horse');
+    await setSetting('auth.passwordLogin', '0');
+    await setSetting('alert.mode', 'all');
+    await setSetting('mcp.key', 'secret-mcp-key');
     fs.writeFileSync(config.ENV_FILE_PATH, 'PORT=3030\nAUTH_PASSWORD_HASH=abc\n', 'utf8');
 
     const manifest = await stageBackup({ deployments: [], settings: true }, stage);
@@ -178,6 +177,24 @@ describe('backupContent', () => {
     const settings = JSON.parse(fs.readFileSync(path.join(stage, 'settings', 'settings.json'), 'utf8'));
     assert.deepEqual(settings.alerting, { 'alert.mode': 'all', 'mcp.key': 'secret-mcp-key' });
     assert.deepEqual(settings.env, { PORT: '3030', AUTH_PASSWORD_HASH: 'abc' });
+  });
+
+  it('keeps database keys and database.* settings out of a backup', async () => {
+    await setSetting('database.migration', '{"state":"x"}');
+    await setSetting('alert.mode', 'all');
+    fs.writeFileSync(
+      config.ENV_FILE_PATH,
+      'PORT=3030\nDB_CLIENT=postgres\nSQLITE_DB_PATH=/x.db\nPG_HOST=h\nPG_PASSWORD=secret\n',
+      'utf8',
+    );
+
+    await stageBackup({ deployments: [], settings: true }, stage);
+
+    const raw = fs.readFileSync(path.join(stage, 'settings', 'settings.json'), 'utf8');
+    const settings = JSON.parse(raw);
+    assert.deepEqual(settings.alerting, { 'alert.mode': 'all' });
+    assert.deepEqual(settings.env, { PORT: '3030' });
+    assert.equal(raw.includes('secret'), false);
   });
 
   it('rejects a deployment it does not know', async () => {

@@ -43,7 +43,9 @@
   font-size: 0.6875rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 100ms ease, color 100ms ease;
+  transition:
+    background-color 100ms ease,
+    color 100ms ease;
 
   &:hover {
     color: var(--text-dim);
@@ -54,9 +56,15 @@
     color: var(--text);
   }
 
-  &[aria-pressed='true'][data-level='info'] { color: var(--log-info); }
-  &[aria-pressed='true'][data-level='warn'] { color: var(--log-warn); }
-  &[aria-pressed='true'][data-level='error'] { color: var(--log-error); }
+  &[aria-pressed='true'][data-level='info'] {
+    color: var(--log-info);
+  }
+  &[aria-pressed='true'][data-level='warn'] {
+    color: var(--log-warn);
+  }
+  &[aria-pressed='true'][data-level='error'] {
+    color: var(--log-error);
+  }
 }
 
 /* ── Search ─────────────────────────────────────────────────────────────── */
@@ -155,16 +163,22 @@
   &.level-error {
     border-left-color: var(--log-error);
     background: var(--log-error-tint);
-    .log-text { color: var(--log-error); }
+    .log-text {
+      color: var(--log-error);
+    }
   }
 
   &.level-warn {
     border-left-color: var(--log-warn);
-    .log-text { color: var(--log-warn); }
+    .log-text {
+      color: var(--log-warn);
+    }
   }
 
   &.level-info {
-    .log-text { color: var(--log-default); }
+    .log-text {
+      color: var(--log-default);
+    }
   }
 }
 
@@ -191,10 +205,18 @@
   color: var(--muted);
   user-select: none;
 
-  &--info { color: var(--log-info); }
-  &--warn { color: var(--log-warn); }
-  &--error { color: var(--log-error); }
-  &--spacer { visibility: hidden; }
+  &--info {
+    color: var(--log-info);
+  }
+  &--warn {
+    color: var(--log-warn);
+  }
+  &--error {
+    color: var(--log-error);
+  }
+  &--spacer {
+    visibility: hidden;
+  }
 }
 
 .log-text {

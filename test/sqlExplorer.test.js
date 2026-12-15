@@ -11,6 +11,7 @@ import Database from 'better-sqlite3';
 import request from 'supertest';
 import app from '../lib/transport/server.js';
 import { getDb } from '../lib/storage/db.js';
+import { insertSqlConnection, listSqlConnections } from '../lib/storage/sqlConnectionStorage.js';
 import {
   editTarget,
   errorMessage,
@@ -63,7 +64,9 @@ describe('SQL Explorer', function () {
 
   after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  beforeEach(() => getDb().prepare('DELETE FROM sql_connections').run());
+  beforeEach(async () => {
+    await getDb().run('DELETE FROM sql_connections');
+  });
 
   describe('values', () => {
     it('keeps big integers and binary data intact as text', () => {
@@ -189,20 +192,31 @@ describe('SQL Explorer', function () {
     });
   });
 
+  describe('stored connections', () => {
+    it('lists connections by name, case and accents ignored', async () => {
+      const base = { type: 'sqlite', settings: {}, password: null, rememberPassword: 'always', readOnly: true };
+      for (const name of ['beta', 'Alpha', 'alpha2', '\u00c4pfel']) await insertSqlConnection({ ...base, name });
+      assert.deepEqual(
+        (await listSqlConnections()).map((c) => c.name),
+        ['Alpha', 'alpha2', '\u00c4pfel', 'beta'],
+      );
+    });
+  });
+
   describe('passwords', () => {
     it('stores an "always" password but never hands it out', async () => {
       const { connection } = await createConnection({ ...PG_FIELDS, password: 'secret' });
       assert.equal(connection.hasPassword, true);
       assert.equal(connection.password, undefined);
-      const row = getDb().prepare('SELECT password FROM sql_connections WHERE id = ?').get(connection.id);
+      const row = await getDb().get('SELECT password FROM sql_connections WHERE id = ?', [connection.id]);
       assert.equal(row.password, 'secret');
-      assert.ok(!JSON.stringify(listConnections()).includes('secret'));
+      assert.ok(!JSON.stringify(await listConnections()).includes('secret'));
     });
 
     it('keeps a "restart" password in memory only', async () => {
       const { connection } = await createConnection({ ...PG_FIELDS, rememberPassword: 'restart', password: 'secret' });
       assert.equal(connection.hasPassword, true);
-      const row = getDb().prepare('SELECT password FROM sql_connections WHERE id = ?').get(connection.id);
+      const row = await getDb().get('SELECT password FROM sql_connections WHERE id = ?', [connection.id]);
       assert.equal(row.password, null);
     });
 
@@ -220,9 +234,9 @@ describe('SQL Explorer', function () {
       assert.equal(kept.connection.hasPassword, true);
       const moved = await updateConnection(connection.id, { ...PG_FIELDS, rememberPassword: 'restart' });
       assert.equal(moved.connection.hasPassword, true);
-      assert.equal(getDb().prepare('SELECT password FROM sql_connections').get().password, null);
+      assert.equal((await getDb().get('SELECT password FROM sql_connections')).password, null);
       const back = await updateConnection(connection.id, { ...PG_FIELDS, rememberPassword: 'always' });
-      assert.equal(getDb().prepare('SELECT password FROM sql_connections').get().password, 'secret');
+      assert.equal((await getDb().get('SELECT password FROM sql_connections')).password, 'secret');
       assert.equal(back.connection.hasPassword, true);
       const cleared = await updateConnection(connection.id, { ...PG_FIELDS, password: null });
       assert.equal(cleared.connection.hasPassword, false);
@@ -324,8 +338,8 @@ describe('SQL Explorer', function () {
 
     it('deletes a connection', async () => {
       const connection = await sqliteConnection();
-      assert.deepEqual(removeConnection(connection.id), { ok: true });
-      assert.equal(removeConnection(connection.id).status, 404);
+      assert.deepEqual(await removeConnection(connection.id), { ok: true });
+      assert.equal((await removeConnection(connection.id)).status, 404);
     });
   });
 

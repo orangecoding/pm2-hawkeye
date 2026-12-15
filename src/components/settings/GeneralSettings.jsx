@@ -114,12 +114,27 @@ const FIELD_META = {
     label: 'Deploy directory',
     hint: 'Base directory repositories are cloned into, relative to the app root unless absolute.',
   },
-  SQLITE_DB_PATH: {
-    group: 'Deployments',
-    label: 'Database location',
-    hint: 'Path to the SQLite file, or a directory in which pm2-hawkeye.db is created.',
-  },
 };
+
+/**
+ * The database keys, shown read only: the migration assistant on the
+ * Database page is the only thing that changes them. `PG_PASSWORD` is never
+ * sent to the browser, the page shows whether it is set.
+ */
+const DATABASE_KEYS = [
+  { key: 'DB_CLIENT', label: 'Database', fallback: 'sqlite' },
+  { key: 'SQLITE_DB_PATH', label: 'SQLite location' },
+  { key: 'PG_HOST', label: 'PostgreSQL host' },
+  { key: 'PG_PORT', label: 'PostgreSQL port' },
+  { key: 'PG_DATABASE', label: 'PostgreSQL database' },
+  { key: 'PG_USER', label: 'PostgreSQL user' },
+  { key: 'PG_PASSWORD', label: 'PostgreSQL password' },
+  { key: 'PG_SSLMODE', label: 'PostgreSQL TLS' },
+  { key: 'PG_SSL_CA', label: 'PostgreSQL CA file' },
+];
+
+/** Every .env key that is not part of the General form. */
+const DATABASE_KEY_NAMES = new Set([...DATABASE_KEYS.map((entry) => entry.key), 'DB_PREVIOUS_CLIENT']);
 
 /** Order groups are rendered in. Unknown keys collect into "Other". */
 const GROUP_ORDER = ['Server', 'Sign in', 'Brute-force protection', 'Logs and retention', 'Deployments', 'Other'];
@@ -129,22 +144,24 @@ const GROUP_ORDER = ['Server', 'Sign in', 'Brute-force protection', 'Logs and re
  *
  * Reads all KEY=VALUE pairs from the .env file on the server (via
  * GET /api/settings/general) and renders them grouped by concern with plain
- * labels. Sensitive keys (AUTH_PASSWORD_SALT, AUTH_PASSWORD_HASH) are never
- * returned by the server; the password is changed on the Sign-in page.
+ * labels. Sensitive keys (AUTH_PASSWORD_SALT, AUTH_PASSWORD_HASH, PG_PASSWORD)
+ * are never returned by the server; the password is changed on the Sign-in page.
  *
  * On save, the raw env key names and their new values are sent to
  * POST /api/settings/general, which writes them back to .env on disk. A
  * changed `AUTH_` key needs a recent confirmation: the server then answers
  * with `needsConfirmation` and the page shows the identity check above the
- * save button.
+ * save button. The database keys are listed read only and not sent back.
  *
  * @param {{
  *   csrfToken: string | null,
  *   onCsrfRefresh: () => Promise<void>,
- * }} props
+ *   onOpenPage?: (page: string) => void,
+ * }} props - `onOpenPage` switches the Settings page, used by the link to the Database page.
  */
-export default function GeneralSettings({ csrfToken, onCsrfRefresh }) {
+export default function GeneralSettings({ csrfToken, onCsrfRefresh, onOpenPage }) {
   const [fields, setFields] = useState(null);
+  const [passwordSet, setPasswordSet] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState(null);
@@ -156,6 +173,7 @@ export default function GeneralSettings({ csrfToken, onCsrfRefresh }) {
     fetchJson('/api/settings/general')
       .then((payload) => {
         setFields(payload.settings ?? {});
+        setPasswordSet(Boolean(payload.databasePasswordSet));
       })
       .catch((err) => {
         setNotice({ type: 'error', text: `Failed to load settings: ${err.message}` });
@@ -181,7 +199,9 @@ export default function GeneralSettings({ csrfToken, onCsrfRefresh }) {
         onCsrfRefresh,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ settings: fields }),
+        body: JSON.stringify({
+          settings: Object.fromEntries(Object.entries(fields).filter(([key]) => !DATABASE_KEY_NAMES.has(key))),
+        }),
       });
       setConfirmMethods(null);
       setNotice({ type: 'success', text: 'Saved. Restart pm2-hawkeye for the changes to take effect.' });
@@ -226,7 +246,11 @@ export default function GeneralSettings({ csrfToken, onCsrfRefresh }) {
     );
   }
 
-  const keys = Object.keys(fields);
+  const keys = Object.keys(fields).filter((key) => !DATABASE_KEY_NAMES.has(key));
+  const databaseRows = DATABASE_KEYS.map((entry) => ({
+    ...entry,
+    value: entry.key === 'PG_PASSWORD' ? (passwordSet ? 'set' : '') : (fields[entry.key] ?? entry.fallback ?? ''),
+  })).filter((entry) => entry.value !== '' || entry.key === 'DB_CLIENT');
 
   // Bucket every key into its group, keeping unknown keys visible under "Other".
   const grouped = {};
@@ -275,6 +299,29 @@ export default function GeneralSettings({ csrfToken, onCsrfRefresh }) {
           </div>
         </section>
       ))}
+
+      <section className="settings-group">
+        <h3 className="settings-group-title">Database</h3>
+        <div className="settings-group-fields">
+          {databaseRows.map((entry) => (
+            <div className="field" key={entry.key}>
+              <label htmlFor={`gs-${entry.key}`}>{entry.label}</label>
+              <input id={`gs-${entry.key}`} className="input" type="text" value={entry.value} readOnly />
+              <p className="hint">
+                <code>{entry.key}</code>
+              </p>
+            </div>
+          ))}
+          <p className="hint">
+            These are changed only by the migration assistant.{' '}
+            {onOpenPage && (
+              <button type="button" className="btn btn--quiet btn--sm" onClick={() => onOpenPage('Database')}>
+                Open the Database page
+              </button>
+            )}
+          </p>
+        </div>
+      </section>
 
       {confirmMethods && (
         <IdentityCheck

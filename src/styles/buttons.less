@@ -21,7 +21,11 @@
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 60ms ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    transform 60ms ease;
 
   &:hover:not(:disabled) {
     background: var(--bg-3);
@@ -193,8 +197,12 @@
   background-image:
     linear-gradient(45deg, transparent 50%, var(--muted) 50%),
     linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position: calc(100% - 1rem) 55%, calc(100% - 0.7rem) 55%;
-  background-size: 0.3rem 0.3rem, 0.3rem 0.3rem;
+  background-position:
+    calc(100% - 1rem) 55%,
+    calc(100% - 0.7rem) 55%;
+  background-size:
+    0.3rem 0.3rem,
+    0.3rem 0.3rem;
   background-repeat: no-repeat;
   cursor: pointer;
 }
@@ -248,7 +256,9 @@
     border-radius: 0.53125rem;
     background: var(--bg-3);
     border: 0.0625rem solid var(--border-strong);
-    transition: background-color 130ms ease, border-color 130ms ease;
+    transition:
+      background-color 130ms ease,
+      border-color 130ms ease;
 
     &::after {
       content: '';
@@ -259,7 +269,9 @@
       height: 0.6875rem;
       border-radius: 50%;
       background: var(--text-dim);
-      transition: transform 130ms ease, background-color 130ms ease;
+      transition:
+        transform 130ms ease,
+        background-color 130ms ease;
     }
   }
 

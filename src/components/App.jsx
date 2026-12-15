@@ -32,6 +32,7 @@ import {
   versionLabel,
 } from '../services/deployment.js';
 import { PREFERENCE_KEYS, readPreference, writePreference } from '../services/preferences.js';
+import { recallMigration } from '../services/database.js';
 import { IconContext, ICON_DEFAULTS, Eye, GearSix, List, Plus, SidebarSimple, SignOut } from './Icon.jsx';
 
 /**
@@ -111,9 +112,24 @@ export default function App() {
   const [storedLogsCursor, setStoredLogsCursor] = useState(null);
   const [loadingOlderLogs, setLoadingOlderLogs] = useState(false);
   const [unreadLogCount, setUnreadLogCount] = useState(0);
-  /** @type {[null|'General'|'Alerting'|'MCP'|'Backup', React.Dispatch<null|'General'|'Alerting'|'MCP'|'Backup'>]} open Settings page, or null */
-  const [settingsPage, setSettingsPage] = useState(null);
+  /**
+   * Open Settings page, or null. A database migration that restarted
+   * Hawkeye left a note before the sign-in: Settings then opens on the
+   * Database page, which shows how the migration ended.
+   *
+   * @type {[null|'General'|'SignIn'|'Alerting'|'MCP'|'Backup'|'Database', React.Dispatch<null|'General'|'SignIn'|'Alerting'|'MCP'|'Backup'|'Database'>]}
+   */
+  const [settingsPage, setSettingsPage] = useState(() => (recallMigration() ? 'Database' : null));
   const [appConfig, setAppConfig] = useState(null);
+  /**
+   * What the first-run card needs from GET /api/settings/database, or null
+   * until it arrived (or when it could not be read).
+   *
+   * @type {[null|{ client: string, choiceMade: boolean, path: string|null }, Function]}
+   */
+  const [firstRun, setFirstRun] = useState(null);
+  /** Whether the open Settings page starts the migration assistant (the card's "Use PostgreSQL"). */
+  const [settingsAssistant, setSettingsAssistant] = useState(false);
   const [deployOpen, setDeployOpen] = useState(false);
   const [deployments, setDeployments] = useState([]);
   const [deploymentsLoaded, setDeploymentsLoaded] = useState(false);
@@ -132,6 +148,13 @@ export default function App() {
    * @type {[object|null, React.Dispatch<object|null>]}
    */
   const [restoreState, setRestoreState] = useState(null);
+  /**
+   * The latest `db_migration_progress` message: the state of the running or
+   * last database migration of this server process, null until one arrived.
+   *
+   * @type {[object|null, React.Dispatch<object|null>]}
+   */
+  const [dbMigration, setDbMigration] = useState(null);
   /** @type {[object|null, React.Dispatch<object|null>]} deployment record being edited, or null */
   const [editingDeployment, setEditingDeployment] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -249,6 +272,32 @@ export default function App() {
       .catch((sessionError) => setError(sessionError.message));
   }, [loadProcesses, loadDeployments, loadHostMetrics]);
 
+  /**
+   * Read which database Hawkeye runs on and whether the first-run choice was
+   * made. A failed read leaves the card hidden.
+   */
+  const loadFirstRun = useCallback(() => {
+    fetchJson('/api/settings/database')
+      .then((payload) =>
+        setFirstRun({
+          client: payload.client,
+          choiceMade: Boolean(payload.choiceMade),
+          path: payload.sqlite?.path ?? null,
+        }),
+      )
+      .catch(() => setFirstRun(null));
+  }, []);
+
+  useEffect(() => {
+    loadFirstRun();
+  }, [loadFirstRun]);
+
+  /** "Use PostgreSQL" on the first-run card: Settings, Database, assistant at step 1. */
+  const usePostgres = useCallback(() => {
+    setSettingsAssistant(true);
+    setSettingsPage('Database');
+  }, []);
+
   // Poll host metrics every 20 s to keep the host charts current without a page refresh.
   useEffect(() => {
     const interval = setInterval(loadHostMetrics, 20_000);
@@ -336,6 +385,8 @@ export default function App() {
           } else if (type === 'restore_progress') {
             setRestoreState(data);
             if (!data.running) loadDeployments();
+          } else if (type === 'db_migration_progress') {
+            setDbMigration(data);
           } else if (type === 'system_processes') {
             // A list still in flight after a pause or leaving the page is dropped.
             if (systemWatchRef.current) setSystemSnapshot(data);
@@ -690,6 +741,21 @@ export default function App() {
     setCsrfToken(session.csrfToken);
     return session.csrfToken;
   }, []);
+
+  /** "Keep SQLite" on the first-run card: record the choice and hide the card. */
+  const keepSqlite = useCallback(async () => {
+    try {
+      await fetchWithCsrf('/api/database/choice', {
+        onCsrfRefresh: refreshCsrf,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keep: 'sqlite' }),
+      });
+      setFirstRun((current) => (current ? { ...current, choiceMade: true } : current));
+    } catch (err) {
+      setError(err.message);
+    }
+  }, [refreshCsrf]);
 
   /**
    * Send SIGTERM or SIGKILL to a process of the machine. Rejects with the
@@ -1357,6 +1423,9 @@ export default function App() {
         systemPaused={systemPaused}
         onToggleSystemPause={() => setSystemPaused((paused) => !paused)}
         onSignalProcess={onSignalProcess}
+        firstRun={firstRun && firstRun.client === 'sqlite' && !firstRun.choiceMade ? firstRun : null}
+        onKeepSqlite={keepSqlite}
+        onUsePostgres={usePostgres}
       />
     );
   }
@@ -1476,11 +1545,18 @@ export default function App() {
         {settingsPage && (
           <Settings
             initialPage={settingsPage}
-            onClose={() => setSettingsPage(null)}
+            startAssistant={settingsAssistant}
+            onClose={() => {
+              setSettingsPage(null);
+              setSettingsAssistant(false);
+              loadFirstRun();
+            }}
             csrfToken={csrfToken}
             onCsrfRefresh={refreshCsrf}
             deployments={deployments}
             restoreState={restoreState}
+            migrationState={dbMigration}
+            wsConnected={wsConnected}
           />
         )}
 

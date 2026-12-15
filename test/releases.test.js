@@ -25,6 +25,8 @@ import {
   sharedDir,
 } from '../lib/service/releases.js';
 import { fakePm2, git } from './helpers/deployFixtures.js';
+import { getDb, swapDb } from '../lib/storage/db.js';
+import { unavailableError } from './helpers/unavailableDb.js';
 import { checkHealth, healthBaseline, normalizeHealthUrl } from '../lib/service/healthCheck.js';
 import { getDeployRun, resolveConfirmation, runDeploy, runRestart, runRollback } from '../lib/service/deployRunner.js';
 import {
@@ -158,17 +160,19 @@ describe('deploying into releases', function () {
     return git(work, 'rev-parse', 'HEAD');
   }
 
-  function create(overrides = {}) {
-    deploymentId = createDeployment({
-      pm2Name: 'release-app',
-      repoUrl: remote,
-      branch: 'main',
-      deployPath,
-      startScript: 'index.js',
-      installCmd: 'skip',
-      ...overrides,
-    }).id;
-    return getDeploymentById(deploymentId);
+  async function create(overrides = {}) {
+    deploymentId = (
+      await createDeployment({
+        pm2Name: 'release-app',
+        repoUrl: remote,
+        branch: 'main',
+        deployPath,
+        startScript: 'index.js',
+        installCmd: 'skip',
+        ...overrides,
+      })
+    ).id;
+    return await getDeploymentById(deploymentId);
   }
 
   function ops() {
@@ -184,12 +188,13 @@ describe('deploying into releases', function () {
     };
   }
 
-  const deploy = (opts = {}) => runDeploy(getDeploymentById(deploymentId), { isRedeploy: true, ops: ops(), ...opts });
+  const deploy = async (opts = {}) =>
+    runDeploy(await getDeploymentById(deploymentId), { isRedeploy: true, ops: ops(), ...opts });
 
   const live = () => path.basename(fs.realpathSync(deployPath));
 
   /** The record with its deploy history, newest first. */
-  const withHistory = () => getAllDeployments().find((d) => d.id === deploymentId);
+  const withHistory = async () => (await getAllDeployments()).find((d) => d.id === deploymentId);
 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-releases-'));
@@ -203,15 +208,15 @@ describe('deploying into releases', function () {
     clock = Date.UTC(2026, 11, 1, 12, 0, 0);
   });
 
-  afterEach(() => {
-    if (deploymentId) deleteDeployment(deploymentId);
+  afterEach(async () => {
+    if (deploymentId) await deleteDeployment(deploymentId);
     deploymentId = null;
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it('builds a release folder and points the app path at it', async () => {
     const commit = pushIndex('// one');
-    create();
+    await create();
 
     const result = await deploy({ isRedeploy: false });
 
@@ -222,7 +227,7 @@ describe('deploying into releases', function () {
     assert.equal(releases[0].active, true);
     assert.equal(releases[0].commit, commit.slice(0, 7));
     assert.equal(pm2.processes.get('release-app').pm2_env.pm_cwd, deployPath);
-    const record = withHistory();
+    const record = await withHistory();
     assert.equal(record.deploys[0].commit_sha, commit);
     assert.ok(record.last_deployed_at);
   });
@@ -233,7 +238,7 @@ describe('deploying into releases', function () {
     fs.mkdirSync(path.join(deployPath, 'db'));
     fs.writeFileSync(path.join(deployPath, 'db', 'data.sqlite'), 'rows');
     pushIndex('// two');
-    create({ sharedPaths: ['db'] });
+    await create({ sharedPaths: ['db'] });
 
     const result = await deploy();
 
@@ -250,7 +255,7 @@ describe('deploying into releases', function () {
 
   it('stops an unattended deploy that would leave files of the running release behind', async () => {
     pushIndex('// one');
-    create();
+    await create();
     await deploy({ isRedeploy: false });
     const before = live();
     fs.writeFileSync(path.join(deployPath, 'data.sqlite'), 'rows');
@@ -272,7 +277,7 @@ describe('deploying into releases', function () {
 
   it('asks before leaving files behind on a deploy started by hand', async () => {
     pushIndex('// one');
-    create();
+    await create();
     await deploy({ isRedeploy: false });
     fs.writeFileSync(path.join(deployPath, 'notes.txt'), 'scratch');
     pushIndex('// two');
@@ -292,7 +297,7 @@ describe('deploying into releases', function () {
 
   it('rolls back to the previous release when the new one fails the health check', async () => {
     pushIndex('// one');
-    create();
+    await create();
     await deploy({ isRedeploy: false });
     const good = live();
     pushIndex('CRASH');
@@ -311,7 +316,7 @@ describe('deploying into releases', function () {
   describe('beforeActivate', () => {
     it('runs once, right before the switch', async () => {
       pushIndex('// one');
-      create();
+      await create();
       await deploy({ isRedeploy: false });
       const good = live();
       const startsBefore = pm2.starts.length;
@@ -331,7 +336,7 @@ describe('deploying into releases', function () {
 
     it('undoes before the previous release starts again when the health check fails', async () => {
       pushIndex('// one');
-      create();
+      await create();
       await deploy({ isRedeploy: false });
       pushIndex('CRASH');
       const order = [];
@@ -354,7 +359,7 @@ describe('deploying into releases', function () {
 
     it('starts the running release again when the switch itself fails after the hook', async () => {
       pushIndex('// one');
-      create();
+      await create();
       await deploy({ isRedeploy: false });
       pushIndex('// two');
       const order = [];
@@ -386,7 +391,7 @@ describe('deploying into releases', function () {
 
     it('is not called and nothing is undone when the deploy fails before the switch', async () => {
       pushIndex('// one');
-      create({ installCmd: 'false' });
+      await create({ installCmd: 'false' });
       const calls = [];
 
       const result = await deploy({
@@ -404,14 +409,14 @@ describe('deploying into releases', function () {
 
   it('stores the restore trigger in the deploy history', async () => {
     pushIndex('// one');
-    create();
+    await create();
     await deploy({ isRedeploy: false, trigger: 'restore' });
-    assert.equal(withHistory().deploys[0].triggered_by, 'restore');
+    assert.equal((await withHistory()).deploys[0].triggered_by, 'restore');
   });
 
   it('keeps the three newest releases', async () => {
     pushIndex('// one');
-    create();
+    await create();
     await deploy({ isRedeploy: false });
     for (const content of ['// two', '// three', '// four']) {
       pushIndex(content);
@@ -425,16 +430,16 @@ describe('deploying into releases', function () {
 
   it('rolls back to the release before the live one and keeps the watcher off the commit it left', async () => {
     const first = pushIndex('// one');
-    create();
+    await create();
     await deploy({ isRedeploy: false });
     const second = pushIndex('// two');
     await deploy();
 
-    const result = await runRollback(getDeploymentById(deploymentId), { ops: ops() });
+    const result = await runRollback(await getDeploymentById(deploymentId), { ops: ops() });
 
     assert.deepEqual(result, { ok: true });
     assert.equal(fs.readFileSync(path.join(deployPath, 'index.js'), 'utf8'), '// one');
-    const record = withHistory();
+    const record = await withHistory();
     assert.equal(record.deploys[0].triggered_by, 'rollback');
     assert.equal(record.deploys[0].commit_sha, first);
     assert.equal(record.watch_last_commit, second);
@@ -443,14 +448,14 @@ describe('deploying into releases', function () {
 
   it('switches back when the release it rolls back to is not healthy', async () => {
     pushIndex('CRASH');
-    create();
+    await create();
     // The first release crashes, but with nothing to go back to it stays.
     assert.equal((await deploy({ isRedeploy: false })).ok, false);
     pushIndex('// two');
     assert.deepEqual(await deploy(), { ok: true });
     const good = live();
 
-    const result = await runRollback(getDeploymentById(deploymentId), { ops: ops() });
+    const result = await runRollback(await getDeploymentById(deploymentId), { ops: ops() });
 
     assert.equal(result.ok, false);
     assert.match(result.error, new RegExp(`Switched back to release ${good}\\.$`));
@@ -459,9 +464,9 @@ describe('deploying into releases', function () {
 
   it('refuses a rollback without an earlier release', async () => {
     pushIndex('// one');
-    create();
+    await create();
     await deploy({ isRedeploy: false });
-    const result = await runRollback(getDeploymentById(deploymentId), { ops: ops() });
+    const result = await runRollback(await getDeploymentById(deploymentId), { ops: ops() });
     assert.deepEqual(result, { ok: false, error: 'There is no earlier release to roll back to.' });
   });
 
@@ -470,32 +475,59 @@ describe('deploying into releases', function () {
     fs.mkdirSync(path.dirname(envFile));
     fs.writeFileSync(envFile, 'TOKEN=old\n');
     pushIndex('// one');
-    create({ pm2Options: { env_file: envFile } });
+    await create({ pm2Options: { env_file: envFile } });
     assert.deepEqual(await deploy({ isRedeploy: false }), { ok: true });
     const release = live();
     assert.equal(pm2.starts.at(-1).env.TOKEN, 'old');
 
     fs.writeFileSync(envFile, 'TOKEN=new\n');
-    const result = await runRestart(getDeploymentById(deploymentId), { ops: ops() });
+    const result = await runRestart(await getDeploymentById(deploymentId), { ops: ops() });
 
     assert.deepEqual(result, { ok: true });
     assert.equal(pm2.starts.at(-1).env.TOKEN, 'new');
     assert.equal(live(), release);
     assert.equal(getDeployRun(deploymentId).kind, 'restart');
     assert.equal(getDeployRun(deploymentId).status, 'success');
-    assert.ok(!getDeploymentById(deploymentId).deploying);
+    assert.ok(!(await getDeploymentById(deploymentId)).deploying);
+  });
+
+  it('clears the deploying flag after the error went out, also when the database drops once', async () => {
+    pushIndex('// CRASH');
+    await create();
+    await deploy({ isRedeploy: false });
+
+    const shared = getDb();
+    let dropped = 0;
+    const restore = swapDb({
+      ...shared,
+      run: async (sql, params) => {
+        if (/SET deploying = \?/.test(sql) && params[0] === 0 && dropped++ === 0) throw unavailableError();
+        return shared.run(sql, params);
+      },
+    });
+    let result;
+    try {
+      result = await runRestart(await getDeploymentById(deploymentId), { ops: ops() });
+    } finally {
+      restore();
+    }
+
+    assert.equal(result.ok, false);
+    assert.equal(dropped, 2, 'the first reset failed, the second one went through');
+    assert.equal(getDeployRun(deploymentId).status, 'error', 'the error was broadcast');
+    assert.ok(!(await getDeploymentById(deploymentId)).deploying);
   });
 
   it('reports a restart whose app does not stay up', async () => {
     pushIndex('// CRASH');
-    create();
+    await create();
     await deploy({ isRedeploy: false });
 
-    const result = await runRestart(getDeploymentById(deploymentId), { ops: ops() });
+    const result = await runRestart(await getDeploymentById(deploymentId), { ops: ops() });
 
     assert.equal(result.ok, false);
     assert.match(result.error, /^Health check failed/);
     assert.equal(getDeployRun(deploymentId).status, 'error');
-    assert.ok(!getDeploymentById(deploymentId).deploying);
+    assert.ok(!(await getDeploymentById(deploymentId)).deploying);
   });
 });

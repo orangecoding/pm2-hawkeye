@@ -1642,7 +1642,8 @@ h4 {
     /* Hidden once it has slid out, so keyboard focus and screen readers skip
        the rows of a closed drawer. */
     visibility: hidden;
-    transition: transform 160ms ease, visibility 0s linear 160ms;
+    transition: transform 160ms ease,
+      visibility 0s linear 160ms;
     box-shadow: var(--shadow-2);
   }
   .app-sidebar[data-open='true'] {
@@ -4811,6 +4812,549 @@ h4 {
 }
 .passkey-add .field {
   flex: 1;
+}
+/* ── Database ─────────────────────────────────────────────────────────────
+   The database in use is a card, the last migration and the way to the
+   other client sit below it. The migration assistant replaces the page
+   with its steps (.db-view), like the restore views of the Backup page.
+   ───────────────────────────────────────────────────────────────────────── */
+.settings-page.database-page {
+  max-width: 45rem;
+  gap: var(--s-6);
+}
+.db-text {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--text-dim);
+}
+.db-measure {
+  max-width: 39rem;
+}
+.db-dim {
+  color: var(--muted);
+}
+.db-warn {
+  font-size: 0.75rem;
+  color: var(--warning);
+}
+.db-em {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.db-wrap {
+  overflow-wrap: anywhere;
+}
+.db-card {
+  padding: var(--s-5);
+  border: 0.0625rem solid var(--border);
+  border-radius: var(--r-2);
+  background: var(--bg-2);
+}
+.db-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin-bottom: var(--s-4);
+}
+.db-card-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--s-10);
+  height: var(--s-10);
+  border-radius: var(--r-1);
+  background: var(--bg-3);
+  color: var(--text-dim);
+}
+.db-card-text {
+  flex: 1;
+  min-width: 0;
+}
+.db-card-text .hint {
+  margin-top: 0.125rem;
+}
+.db-card-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.tag.db-inuse {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.db-facts {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: var(--s-2) var(--s-4);
+  margin: 0;
+  font-size: 0.8125rem;
+}
+.db-facts dt {
+  color: var(--text-dim);
+}
+.db-facts dd {
+  margin: 0;
+  color: var(--text);
+}
+.db-section {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-2);
+}
+.db-section-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.db-mono-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  margin: 0;
+  padding-left: var(--s-5);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.db-footnote {
+  padding-top: var(--s-4);
+  border-top: 0.0625rem solid var(--border);
+}
+.db-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-radius: var(--r-2);
+}
+.db-banner--success {
+  background: var(--success-soft);
+}
+.db-banner--success .db-banner-icon {
+  color: var(--success);
+}
+.db-banner--critical {
+  border: 0.0625rem solid var(--critical-callout-line);
+  background: var(--critical-callout);
+}
+.db-banner--critical .db-banner-icon {
+  color: var(--critical);
+}
+.db-banner .db-text {
+  margin-top: var(--s-1);
+}
+.db-banner-icon {
+  flex-shrink: 0;
+  margin-top: 0.0625rem;
+}
+.db-banner-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.db-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+}
+.db-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.db-step {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.db-step[data-state='current'] {
+  font-weight: 600;
+  color: var(--text);
+}
+.db-step-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--s-6);
+  height: var(--s-6);
+  border: 0.0625rem solid var(--border-strong);
+  border-radius: 50%;
+  font-size: 0.6875rem;
+}
+.db-step[data-state='current'] .db-step-mark {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.db-step[data-state='done'] .db-step-mark {
+  border-color: transparent;
+  background: var(--success-soft);
+  color: var(--success);
+}
+.db-view-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.db-view-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.db-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.db-inline .input {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+.db-field-error {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--critical);
+}
+.db-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: var(--s-5) var(--s-4);
+}
+.db-fields .field:has(.input:disabled) > label {
+  color: var(--muted);
+}
+.db-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  margin: 0;
+  padding: var(--s-3) var(--s-4);
+  border: 0.0625rem solid var(--border);
+  border-radius: var(--r-1);
+  background: var(--bg-2);
+  font-size: 0.75rem;
+  line-height: 1.6;
+  color: var(--text-dim);
+}
+.db-note-icon {
+  flex-shrink: 0;
+  margin-top: 0.125rem;
+}
+.db-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-4);
+  border: 0.0625rem solid var(--border);
+  border-radius: var(--r-2);
+  background: var(--bg-2);
+}
+.db-panel-title {
+  margin: 0 0 var(--s-2);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.db-panel .db-panel-title {
+  margin: 0;
+}
+.db-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin: 0;
+  padding-left: var(--s-5);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--text-dim);
+}
+.db-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  padding-top: var(--s-2);
+}
+.db-footer--split {
+  justify-content: space-between;
+}
+.db-footer--split .hint {
+  flex: 1 1 20rem;
+  max-width: 28rem;
+}
+.db-footer-end {
+  margin-left: auto;
+}
+.db-checks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 0.0625rem solid var(--border);
+}
+.db-check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding: var(--s-3) 0;
+}
+.db-check + .db-check {
+  border-top: 0.0625rem solid var(--border);
+}
+.db-check-icon {
+  flex-shrink: 0;
+  margin-top: 0.0625rem;
+}
+.db-check-icon[data-status='ok'] {
+  color: var(--success);
+}
+.db-check-icon[data-status='warning'] {
+  color: var(--warning);
+}
+.db-check-icon[data-status='error'] {
+  color: var(--critical);
+}
+.db-check-body {
+  flex: 1;
+  min-width: 0;
+}
+.db-check-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.db-check-detail {
+  margin: 0.125rem 0 0;
+  font-size: 0.75rem;
+  line-height: 1.55;
+  color: var(--text-dim);
+}
+.db-role {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin-top: var(--s-3);
+  padding: var(--s-4);
+  border: 0.0625rem solid var(--border);
+  border-radius: var(--r-1);
+  background: var(--bg-2);
+}
+.db-checkbox {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: 0.8125rem;
+  color: var(--text);
+  cursor: pointer;
+}
+.db-checkbox input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.db-role-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+.db-role-name label {
+  width: 5rem;
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}
+.db-role-name .input {
+  width: 14rem;
+}
+.db-table {
+  width: 100%;
+  border: 0.0625rem solid var(--border);
+  border-radius: var(--r-2);
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: clip;
+  font-size: 0.8125rem;
+}
+.db-table th,
+.db-table td {
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 0.0625rem solid var(--border);
+  font-weight: 400;
+  text-align: left;
+}
+.db-table thead th {
+  background: var(--bg-2);
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.db-table tbody th {
+  font-size: 0.75rem;
+  color: var(--text);
+}
+.db-table tbody td {
+  color: var(--text-dim);
+}
+.db-table tbody td.db-table-num {
+  color: var(--text);
+}
+.db-table tfoot td {
+  border-bottom: 0;
+  background: var(--bg-2);
+  font-weight: 600;
+  color: var(--text);
+}
+.db-table .db-table-num {
+  text-align: right;
+}
+.db-happens {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: 0;
+  padding-left: var(--s-5);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--text-dim);
+}
+.db-callout-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--critical);
+}
+.callout--critical .db-mono-list {
+  color: var(--text);
+}
+.db-secrets {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.6;
+  color: var(--text-dim);
+}
+.db-secrets strong {
+  font-weight: 600;
+  color: var(--warning);
+}
+.db-callout-error {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.db-progress-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.db-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s-3);
+  font-size: 0.75rem;
+  color: var(--text);
+}
+.db-progress {
+  height: var(--s-2);
+  border-radius: var(--r-1);
+  background: var(--bg-3);
+  overflow: hidden;
+}
+.db-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 240ms ease;
+}
+.db-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 0.0625rem solid var(--border);
+}
+.db-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-2) 0;
+  border-bottom: 0.0625rem solid var(--border);
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}
+.db-row[data-status='copying'] {
+  color: var(--text);
+}
+.db-row[data-status='waiting'],
+.db-row[data-status='stopped'] {
+  color: var(--muted);
+}
+.db-row-icon {
+  flex-shrink: 0;
+}
+.db-row-icon[data-status='done'] {
+  color: var(--success);
+}
+.db-row-icon[data-status='copying'] {
+  color: var(--accent);
+}
+.db-row-icon--waiting {
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 0.125rem solid var(--border-strong);
+  border-radius: 50%;
+}
+.db-row-name {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.db-row-label {
+  flex: 1;
+}
+.db-row-bar {
+  flex: 0 1 10rem;
+  height: var(--s-1);
+  border-radius: var(--r-1);
+  background: var(--bg-3);
+  overflow: hidden;
+}
+.db-row-count {
+  min-width: 9.5rem;
+  text-align: right;
+  color: var(--text-dim);
+}
+@media (max-width: 45rem) {
+  .db-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .db-facts dd + dt {
+    margin-top: var(--s-2);
+  }
+  .db-row-count {
+    min-width: 0;
+  }
+  .db-row-bar {
+    display: none;
+  }
 }
 /* ── Deploy modal ───────────────────────────────────────────────────────────
    A form only: where the code comes from, how to build and start it, then the

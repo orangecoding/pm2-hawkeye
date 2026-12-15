@@ -7,7 +7,7 @@ import React from 'react';
 import TimeSeriesChart from './TimeSeriesChart.jsx';
 import SystemProcesses from './SystemProcesses.jsx';
 import { pressure } from './HostMetrics.jsx';
-import { CheckCircle, Warning, WarningCircle } from './Icon.jsx';
+import { CheckCircle, Database, Warning, WarningCircle } from './Icon.jsx';
 import { findPeak, formatClock } from '../services/chart.js';
 import { formatBytesOf, formatShortDuration } from '../services/format.js';
 import { formatUptime } from '../services/systemProcesses.js';
@@ -94,8 +94,13 @@ function HostCard({ label, color, samples, current, sub, windowLabel }) {
  *   systemPaused: boolean,
  *   onToggleSystemPause: () => void,
  *   onSignalProcess: (proc: object, signal: 'SIGTERM'|'SIGKILL') => Promise<void>,
- * }} props - `offlineCount` is the number of deployments without a PM2
- *   process, counted as not running. `systemSnapshot` is the latest
+ *   firstRun: { path: string | null } | null,
+ *   onKeepSqlite: () => void,
+ *   onUsePostgres: () => void,
+ * }} props - `firstRun` is set while the first-run card shows (SQLite, no
+ *   choice made yet), with the file Hawkeye uses.
+ *   `offlineCount` is the number of deployments without a PM2 process,
+ *   counted as not running. `systemSnapshot` is the latest
  *   `system_processes` message, see SystemProcesses.
  */
 export default function Overview({
@@ -112,6 +117,9 @@ export default function Overview({
   systemPaused,
   onToggleSystemPause,
   onSignalProcess,
+  firstRun = null,
+  onKeepSqlite,
+  onUsePostgres,
 }) {
   const total = processes.length + offlineCount;
   const running = processes.filter((p) => String(p.status ?? '').toLowerCase() === 'online').length;
@@ -144,6 +152,31 @@ export default function Overview({
           {total} PM2 {total === 1 ? 'process' : 'processes'}, {running} running, {total - running} not running.
         </p>
       </div>
+
+      {firstRun && (
+        <section className="callout callout--row" aria-labelledby="first-run-title">
+          <Database className="callout-icon" size={20} aria-hidden="true" />
+          <div className="callout-body">
+            <h2 id="first-run-title" className="callout-title">
+              Where should Hawkeye keep its data?
+            </h2>
+            <p className="callout-text">
+              Right now it uses SQLite{firstRun.path ? ' at ' : ''}
+              {firstRun.path && <span className="num">{firstRun.path}</span>}. Nothing to run, fine for one server. If
+              your other services already live in PostgreSQL, Hawkeye can migrate there. You can switch later in
+              Settings, Database, both ways.
+            </p>
+            <div className="callout-actions">
+              <button type="button" className="btn btn--primary btn--sm" onClick={onUsePostgres}>
+                Use PostgreSQL
+              </button>
+              <button type="button" className="btn btn--sm" onClick={onKeepSqlite}>
+                Keep SQLite
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       <section className="card" aria-labelledby="attention-title">
         <div className="attention-head">

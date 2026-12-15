@@ -21,12 +21,12 @@ import { readHawkeyeEnv, writeHawkeyeEnv } from '../lib/service/hawkeyeEnv.js';
 const projectRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 describe('backupSettings', () => {
-  beforeEach(() => {
-    getDb().prepare("DELETE FROM alerting_settings WHERE key LIKE 'backup.%'").run();
+  beforeEach(async () => {
+    await getDb().run("DELETE FROM alerting_settings WHERE key LIKE 'backup.%'");
   });
 
-  it('has defaults', () => {
-    assert.deepEqual(getBackupSettings(), {
+  it('has defaults', async () => {
+    assert.deepEqual(await getBackupSettings(), {
       folder: path.join(path.dirname(config.SQLITE_DB_PATH), 'backups'),
       keep: 7,
       schedule: { enabled: false, frequency: 'daily', weekday: 1, time: '03:00' },
@@ -67,20 +67,20 @@ describe('backupSettings', () => {
       ['frequency hourly', { schedule: { enabled: true, frequency: 'hourly', weekday: 1, time: '03:00' } }],
       ['a relative folder', { folder: 'backups' }],
     ]) {
-      it(`refuses ${label}`, () => {
-        const result = saveBackupSettings(body);
+      it(`refuses ${label}`, async () => {
+        const result = await saveBackupSettings(body);
         assert.equal(result.ok, false);
         assert.equal(result.status, 400);
       });
     }
 
-    it('saves keep and schedule and keeps the rest', () => {
-      const result = saveBackupSettings({
+    it('saves keep and schedule and keeps the rest', async () => {
+      const result = await saveBackupSettings({
         keep: 14,
         schedule: { enabled: true, frequency: 'weekly', weekday: 0, time: '02:30' },
       });
       assert.equal(result.ok, true);
-      assert.deepEqual(getBackupSettings(), {
+      assert.deepEqual(await getBackupSettings(), {
         folder: path.join(path.dirname(config.SQLITE_DB_PATH), 'backups'),
         keep: 14,
         schedule: { enabled: true, frequency: 'weekly', weekday: 0, time: '02:30' },
@@ -90,20 +90,20 @@ describe('backupSettings', () => {
   });
 
   describe('password', () => {
-    it('refuses a short one', () => {
-      const result = setBackupPassword('short');
+    it('refuses a short one', async () => {
+      const result = await setBackupPassword('short');
       assert.equal(result.ok, false);
       assert.match(result.error, /at least 8/);
     });
 
-    it('stores one and says it is set', () => {
-      assert.deepEqual(setBackupPassword('correct horse'), { ok: true });
-      assert.equal(getBackupSettings().passwordSet, true);
-      assert.equal(getBackupPassword(), 'correct horse');
+    it('stores one and says it is set', async () => {
+      assert.deepEqual(await setBackupPassword('correct horse'), { ok: true });
+      assert.equal((await getBackupSettings()).passwordSet, true);
+      assert.equal(await getBackupPassword(), 'correct horse');
     });
 
-    it('has none by default', () => {
-      assert.equal(getBackupPassword(), null);
+    it('has none by default', async () => {
+      assert.equal(await getBackupPassword(), null);
     });
   });
 });

@@ -27,12 +27,25 @@ import { addMonitored, setAlertIgnorePatterns, setAlertsEnabled } from '../lib/s
 import { getDb } from '../lib/storage/db.js';
 
 /** Remove all rows from alerting and monitoring tables between tests. */
-function cleanDb() {
-  const db = getDb();
-  db.prepare('DELETE FROM alerting_settings').run();
-  db.prepare('DELETE FROM log_entries').run();
-  db.prepare('DELETE FROM metrics_history').run();
-  db.prepare('DELETE FROM monitored_processes').run();
+async function cleanDb() {
+  await getDb().run('DELETE FROM alerting_settings');
+  await getDb().run('DELETE FROM log_entries');
+  await getDb().run('DELETE FROM metrics_history');
+  await getDb().run('DELETE FROM monitored_processes');
+}
+
+/**
+ * Wait until a condition holds, polling every 5 ms for up to 2 s.
+ *
+ * @param {() => boolean} condition
+ * @returns {Promise<void>}
+ */
+async function until(condition) {
+  const deadline = Date.now() + 2000;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error('Timed out waiting for the condition');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
 }
 
 /**
@@ -54,16 +67,16 @@ function mockReporter(configOverride = {}) {
 }
 
 describe('alertingService', () => {
-  beforeEach(() => {
-    cleanDb();
+  beforeEach(async () => {
+    await cleanDb();
     resetAlertDedup();
     // Default: error threshold, every mode.
-    setSettings({
+    await setSettings({
       'alert.mode': 'every',
       'alert.logLevelThreshold': '["error"]',
     });
     // Add a default monitored process.
-    addMonitored('test-app');
+    await addMonitored('test-app');
   });
 
   it('does not dispatch when no reporters are provided', async () => {
@@ -72,7 +85,7 @@ describe('alertingService', () => {
   });
 
   it('does not dispatch when getAlertsEnabled is false', async () => {
-    setAlertsEnabled('test-app', false);
+    await setAlertsEnabled('test-app', false);
     const reporter = mockReporter();
     await evaluateAndDispatch('test-app', 'error', 'boom', [reporter]);
     assert.strictEqual(reporter.calls.length, 0);
@@ -94,7 +107,7 @@ describe('alertingService', () => {
   });
 
   it("never alerts on Hawkeye's own alerting lines, so a failing reporter cannot feed itself", async () => {
-    setSetting('alert.logLevelThreshold', '["error","warn"]');
+    await setSetting('alert.logLevelThreshold', '["error","warn"]');
     const reporter = mockReporter();
     const line = `2026-11-15T09:12:11: [2026-11-15 09:12:11] WARN: ${ALERTING_LOG_TAG} Reporter "alerta" failed for test-app: fetch failed`;
 
@@ -104,7 +117,7 @@ describe('alertingService', () => {
   });
 
   it('does not dispatch an entry that matches an ignore pattern of the process', async () => {
-    setAlertIgnorePatterns('test-app', ['%Registration%not yet started%']);
+    await setAlertIgnorePatterns('test-app', ['%Registration%not yet started%']);
     const reporter = mockReporter();
     const entry = [
       '2026-12-07T05:59:37: [2026-12-07 05:59:37] ERROR: GraphQL request failed errors: [',
@@ -120,8 +133,8 @@ describe('alertingService', () => {
   });
 
   it('keeps the ignore patterns of one process away from another', async () => {
-    addMonitored('other-app');
-    setAlertIgnorePatterns('other-app', ['boom']);
+    await addMonitored('other-app');
+    await setAlertIgnorePatterns('other-app', ['boom']);
     const reporter = mockReporter();
 
     await evaluateAndDispatch('test-app', 'error', 'boom', [reporter]);
@@ -130,7 +143,7 @@ describe('alertingService', () => {
   });
 
   it('dispatches for both error and warn with multi-value threshold', async () => {
-    setSetting('alert.logLevelThreshold', '["error","warn"]');
+    await setSetting('alert.logLevelThreshold', '["error","warn"]');
     const reporter = mockReporter();
 
     await evaluateAndDispatch('test-app', 'error', 'error line', [reporter]);
@@ -142,7 +155,7 @@ describe('alertingService', () => {
   });
 
   it('uses "info" as effective level when logLevel is null', async () => {
-    setSetting('alert.logLevelThreshold', '["info"]');
+    await setSetting('alert.logLevelThreshold', '["info"]');
     const reporter = mockReporter();
     await evaluateAndDispatch('test-app', null, 'no level line', [reporter]);
     assert.strictEqual(reporter.calls.length, 1);
@@ -151,9 +164,9 @@ describe('alertingService', () => {
 
   describe('throttle mode', () => {
     it('an ignored entry does not start the throttle window', async () => {
-      addMonitored('throttle-ignore-app');
-      setAlertIgnorePatterns('throttle-ignore-app', ['expected']);
-      setSettings({
+      await addMonitored('throttle-ignore-app');
+      await setAlertIgnorePatterns('throttle-ignore-app', ['expected']);
+      await setSettings({
         'alert.mode': 'throttle',
         'alert.throttleMinutes': '60',
         'alert.logLevelThreshold': '["error"]',
@@ -169,8 +182,8 @@ describe('alertingService', () => {
 
     // Use a unique process name per throttle test to avoid shared throttle state.
     it('first call dispatches; second call within window is skipped', async () => {
-      addMonitored('throttle-app-1');
-      setSettings({
+      await addMonitored('throttle-app-1');
+      await setSettings({
         'alert.mode': 'throttle',
         'alert.throttleMinutes': '60',
         'alert.logLevelThreshold': '["error"]',
@@ -184,8 +197,8 @@ describe('alertingService', () => {
     });
 
     it('every mode dispatches on every qualifying call', async () => {
-      addMonitored('every-app-1');
-      setSettings({
+      await addMonitored('every-app-1');
+      await setSettings({
         'alert.mode': 'every',
         'alert.logLevelThreshold': '["error"]',
       });
@@ -198,8 +211,8 @@ describe('alertingService', () => {
     });
 
     it('does not throttle a later alert when every reporter failed', async () => {
-      addMonitored('throttle-failure-app');
-      setSettings({
+      await addMonitored('throttle-failure-app');
+      await setSettings({
         'alert.mode': 'throttle',
         'alert.throttleMinutes': '60',
         'alert.logLevelThreshold': '["error"]',
@@ -221,8 +234,8 @@ describe('alertingService', () => {
     });
 
     it('serializes concurrent alerts so only one dispatches inside the throttle window', async () => {
-      addMonitored('throttle-concurrent-app');
-      setSettings({
+      await addMonitored('throttle-concurrent-app');
+      await setSettings({
         'alert.mode': 'throttle',
         'alert.throttleMinutes': '60',
         'alert.logLevelThreshold': '["error"]',
@@ -243,7 +256,9 @@ describe('alertingService', () => {
 
       const first = evaluateAndDispatch('throttle-concurrent-app', 'error', 'first', [reporter]);
       const second = evaluateAndDispatch('throttle-concurrent-app', 'error', 'second', [reporter]);
-      await new Promise((resolve) => setImmediate(resolve));
+      // The settings are read from the database first, so wait for the send.
+      await until(() => attempts > 0);
+      await new Promise((resolve) => setTimeout(resolve, 50));
       assert.equal(attempts, 1);
 
       releaseFirst();
@@ -252,8 +267,8 @@ describe('alertingService', () => {
     });
 
     it('coalesces concurrent alerts into one attempt when the reporter fails', async () => {
-      addMonitored('throttle-concurrent-failure');
-      setSettings({
+      await addMonitored('throttle-concurrent-failure');
+      await setSettings({
         'alert.mode': 'throttle',
         'alert.throttleMinutes': '60',
         'alert.logLevelThreshold': '["error"]',
@@ -276,7 +291,9 @@ describe('alertingService', () => {
       const alerts = Array.from({ length: 20 }, (_, index) =>
         evaluateAndDispatch('throttle-concurrent-failure', 'error', `event ${index}`, [reporter]),
       );
-      await new Promise((resolve) => setImmediate(resolve));
+      // Let the first send start and the others reach the queue behind it.
+      await until(() => attempts > 0);
+      await new Promise((resolve) => setTimeout(resolve, 50));
       release();
       await Promise.all(alerts);
 
@@ -337,7 +354,7 @@ describe('alertingService', () => {
     });
 
     it('keeps different messages and different processes apart', async () => {
-      addMonitored('other-app');
+      await addMonitored('other-app');
       const reporter = mockReporter();
       for (let i = 0; i < 4; i++) {
         await evaluateAndDispatch('test-app', 'error', 'storage failed', [reporter]);
@@ -401,8 +418,8 @@ describe('alertingService', () => {
     });
 
     it('does not count an entry the throttle held back', async () => {
-      addMonitored('throttle-dedup-app');
-      setSettings({
+      await addMonitored('throttle-dedup-app');
+      await setSettings({
         'alert.mode': 'throttle',
         'alert.throttleMinutes': '1',
         'alert.logLevelThreshold': '["error"]',

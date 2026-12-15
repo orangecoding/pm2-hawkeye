@@ -35,16 +35,15 @@ const READ_TOOLS = TOOLS.filter((tool) => tool.access === 'read').map((tool) => 
 const CLIENT_IP = '203.0.113.42';
 
 /** Remove every MCP setting and deployment between tests. */
-function cleanDb() {
-  const db = getDb();
-  db.prepare("DELETE FROM alerting_settings WHERE key LIKE 'mcp.%'").run();
-  db.prepare('DELETE FROM deployments').run();
+async function cleanDb() {
+  await getDb().run("DELETE FROM alerting_settings WHERE key LIKE 'mcp.%'");
+  await getDb().run('DELETE FROM deployments');
 }
 
 /** Turn the server on and return its key. */
-function enableServer() {
-  setMcpEnabled(true);
-  return getMcpSettings().key;
+async function enableServer() {
+  await setMcpEnabled(true);
+  return (await getMcpSettings()).key;
 }
 
 /**
@@ -94,14 +93,14 @@ describe('MCP endpoint', () => {
 
   describe('access', () => {
     it('answers 404 while the server is off, even with a key', async () => {
-      const key = enableServer();
-      setMcpEnabled(false);
+      const key = await enableServer();
+      await setMcpEnabled(false);
       const res = await rpc(key, 'tools/list');
       expect(res.status).to.equal(404);
     });
 
     it('answers 401 without a key and logs it as an error with the client', async () => {
-      enableServer();
+      await enableServer();
       const { res, errors } = await withErrorLog(() => rpc(null, 'tools/list'));
       expect(res.status).to.equal(401);
       expect(res.headers['www-authenticate']).to.contain('Bearer');
@@ -112,7 +111,7 @@ describe('MCP endpoint', () => {
     });
 
     it('answers 401 with a wrong key and logs it without the key', async () => {
-      enableServer();
+      await enableServer();
       const { res, errors } = await withErrorLog(() => rpc('hk_wrong-guess', 'tools/list'));
       expect(res.status).to.equal(401);
       expect(res.body.error).to.contain('Invalid MCP key');
@@ -122,7 +121,7 @@ describe('MCP endpoint', () => {
     });
 
     it('answers 401 to an Authorization header that is not a bearer key', async () => {
-      enableServer();
+      await enableServer();
       const { res, errors } = await withErrorLog(() =>
         request(app)
           .post('/mcp')
@@ -137,25 +136,25 @@ describe('MCP endpoint', () => {
     });
 
     it('logs nothing for a valid key or while the server is off', async () => {
-      const key = enableServer();
+      const key = await enableServer();
       const valid = await withErrorLog(() => rpc(key, 'tools/list'));
       expect(valid.res.status).to.equal(200);
-      setMcpEnabled(false);
+      await setMcpEnabled(false);
       const off = await withErrorLog(() => rpc(null, 'tools/list'));
       expect(off.res.status).to.equal(404);
       expect([...valid.errors, ...off.errors]).to.deep.equal([]);
     });
 
     it('refuses the old key after a rotation and accepts the new one', async () => {
-      const oldKey = enableServer();
-      const newKey = rotateMcpKey();
+      const oldKey = await enableServer();
+      const newKey = await rotateMcpKey();
       expect(newKey).to.not.equal(oldKey);
       expect((await rpc(oldKey, 'tools/list')).status).to.equal(401);
       expect((await rpc(newKey, 'tools/list')).status).to.equal(200);
     });
 
     it('answers GET with 405, since the stateless server has no stream', async () => {
-      const key = enableServer();
+      const key = await enableServer();
       const res = await request(app)
         .get('/mcp')
         .set('X-Forwarded-For', CLIENT_IP)
@@ -167,7 +166,7 @@ describe('MCP endpoint', () => {
 
   describe('protocol', () => {
     it('initializes with the server name and instructions', async () => {
-      const key = enableServer();
+      const key = await enableServer();
       const res = await rpc(key, 'initialize', {
         protocolVersion: '2025-06-18',
         capabilities: {},
@@ -179,7 +178,7 @@ describe('MCP endpoint', () => {
     });
 
     it('lists only the read tools by default', async () => {
-      const key = enableServer();
+      const key = await enableServer();
       const res = await rpc(key, 'tools/list');
       const names = res.body.result.tools.map((tool) => tool.name);
       expect(names).to.have.members(READ_TOOLS);
@@ -188,8 +187,8 @@ describe('MCP endpoint', () => {
     });
 
     it('lists a write tool once it is turned on and hides a read tool turned off', async () => {
-      const key = enableServer();
-      setToolOverrides({ restart_process: true, get_logs: false });
+      const key = await enableServer();
+      await setToolOverrides({ restart_process: true, get_logs: false });
       const res = await rpc(key, 'tools/list');
       const tools = res.body.result.tools;
       const names = tools.map((tool) => tool.name);
@@ -201,7 +200,7 @@ describe('MCP endpoint', () => {
     });
 
     it('refuses to call a tool that is off', async () => {
-      const key = enableServer();
+      const key = await enableServer();
       const res = await rpc(key, 'tools/call', { name: 'delete_deployment', arguments: { deployment: 'x' } });
       expect(res.status).to.equal(200);
       const failed = res.body.error !== undefined || res.body.result?.isError === true;
@@ -211,8 +210,8 @@ describe('MCP endpoint', () => {
 
   describe('tools', () => {
     it('list_deployments returns env var names but never their values', async () => {
-      const key = enableServer();
-      createDeployment({
+      const key = await enableServer();
+      await createDeployment({
         pm2Name: 'secret-app',
         repoUrl: 'https://github.com/example/secret-app.git',
         branch: 'main',
@@ -232,8 +231,8 @@ describe('MCP endpoint', () => {
     });
 
     it('get_deployment_status finds a deployment by app name', async () => {
-      const key = enableServer();
-      createDeployment({
+      const key = await enableServer();
+      await createDeployment({
         pm2Name: 'status-app',
         repoUrl: 'https://github.com/example/status-app.git',
         branch: 'main',
@@ -250,16 +249,16 @@ describe('MCP endpoint', () => {
     });
 
     it('reports an unknown deployment as a failed call', async () => {
-      const key = enableServer();
+      const key = await enableServer();
       const result = await callTool(key, 'get_deployment_status', { deployment: 'nope' });
       expect(result.isError).to.equal(true);
       expect(result.content[0].text).to.contain('Deployment not found');
     });
 
     it('update_deployment merges env vars and keeps the values it does not touch', async () => {
-      const key = enableServer();
-      setToolOverrides({ update_deployment: true });
-      createDeployment({
+      const key = await enableServer();
+      await setToolOverrides({ update_deployment: true });
+      await createDeployment({
         pm2Name: 'merge-app',
         repoUrl: 'https://github.com/example/merge-app.git',
         branch: 'main',
@@ -276,7 +275,7 @@ describe('MCP endpoint', () => {
         removeEnvVars: ['DROP'],
       });
       expect(result.isError).to.not.equal(true);
-      const row = getDb().prepare('SELECT * FROM deployments WHERE pm2_name = ?').get('merge-app');
+      const row = await getDb().get('SELECT * FROM deployments WHERE pm2_name = ?', ['merge-app']);
       expect(row.branch).to.equal('develop');
       expect(row.start_script).to.equal('server.js');
       expect(row.install_cmd).to.equal('npm ci');
@@ -297,8 +296,8 @@ describe('MCP endpoint', () => {
       });
 
       /** A deployment that never deployed, so no call reaches PM2. */
-      function createEnvApp(envFile) {
-        createDeployment({
+      async function createEnvApp(envFile) {
+        await createDeployment({
           pm2Name: 'env-app',
           repoUrl: 'https://github.com/example/env-app.git',
           branch: 'main',
@@ -310,17 +309,17 @@ describe('MCP endpoint', () => {
       }
 
       it('is off until it is turned on', async () => {
-        const key = enableServer();
-        createEnvApp(envPath);
+        const key = await enableServer();
+        await createEnvApp(envPath);
         const result = await callTool(key, 'update_env_file', { deployment: 'env-app', set: { A: '1' } });
         expect(result.isError).to.equal(true);
         expect(fs.existsSync(envPath)).to.equal(false);
       });
 
       it('sets and removes variables and answers with names only', async () => {
-        const key = enableServer();
-        setToolOverrides({ update_env_file: true });
-        createEnvApp(envPath);
+        const key = await enableServer();
+        await setToolOverrides({ update_env_file: true });
+        await createEnvApp(envPath);
         fs.mkdirSync(path.dirname(envPath), { recursive: true });
         fs.writeFileSync(envPath, '# keep me\nOLD=old-secret\nGONE=bye\n');
 
@@ -346,9 +345,9 @@ describe('MCP endpoint', () => {
       });
 
       it('creates the file, and reports a restart that cannot start next to it', async () => {
-        const key = enableServer();
-        setToolOverrides({ update_env_file: true });
-        createEnvApp(envPath);
+        const key = await enableServer();
+        await setToolOverrides({ update_env_file: true });
+        await createEnvApp(envPath);
 
         const result = await callTool(key, 'update_env_file', {
           deployment: 'env-app',
@@ -364,9 +363,9 @@ describe('MCP endpoint', () => {
       });
 
       it('explains what to do when the deployment has no env file', async () => {
-        const key = enableServer();
-        setToolOverrides({ update_env_file: true });
-        createEnvApp(null);
+        const key = await enableServer();
+        await setToolOverrides({ update_env_file: true });
+        await createEnvApp(null);
         const result = await callTool(key, 'update_env_file', { deployment: 'env-app', set: { A: '1' } });
         expect(result.isError).to.equal(true);
         expect(result.content[0].text).to.contain('has no env file');
@@ -377,27 +376,27 @@ describe('MCP endpoint', () => {
     describe('create_backup', () => {
       let folder;
 
-      beforeEach(() => {
-        getDb().prepare("DELETE FROM alerting_settings WHERE key LIKE 'backup.%'").run();
+      beforeEach(async () => {
+        await getDb().run("DELETE FROM alerting_settings WHERE key LIKE 'backup.%'");
         folder = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-mcp-backup-'));
-        saveBackupSettings({ folder });
+        await saveBackupSettings({ folder });
       });
 
-      afterEach(() => {
-        getDb().prepare("DELETE FROM alerting_settings WHERE key LIKE 'backup.%'").run();
+      afterEach(async () => {
+        await getDb().run("DELETE FROM alerting_settings WHERE key LIKE 'backup.%'");
         fs.rmSync(folder, { recursive: true, force: true });
       });
 
       it('is off by default', async () => {
-        const key = enableServer();
+        const key = await enableServer();
         const res = await rpc(key, 'tools/list');
         expect(res.body.result.tools.map((tool) => tool.name)).to.not.include('create_backup');
       });
 
       it('backs up only the Hawkeye settings', async () => {
-        const key = enableServer();
-        setToolOverrides({ create_backup: true });
-        setBackupPassword('correct horse');
+        const key = await enableServer();
+        await setToolOverrides({ create_backup: true });
+        await setBackupPassword('correct horse');
         const result = await callTool(key, 'create_backup', { scope: 'settings' });
         expect(result.isError).to.not.equal(true);
         const backup = JSON.parse(result.content[0].text);
@@ -409,10 +408,10 @@ describe('MCP endpoint', () => {
       });
 
       it('names no secret in its answer', async () => {
-        const key = enableServer();
-        setToolOverrides({ create_backup: true });
-        setBackupPassword('correct horse');
-        createDeployment({
+        const key = await enableServer();
+        await setToolOverrides({ create_backup: true });
+        await setBackupPassword('correct horse');
+        await createDeployment({
           pm2Name: 'backup-app',
           repoUrl: 'https://github.com/example/backup-app.git',
           branch: 'main',
@@ -431,17 +430,17 @@ describe('MCP endpoint', () => {
       });
 
       it('asks for names when the scope is deployments', async () => {
-        const key = enableServer();
-        setToolOverrides({ create_backup: true });
-        setBackupPassword('correct horse');
+        const key = await enableServer();
+        await setToolOverrides({ create_backup: true });
+        await setBackupPassword('correct horse');
         const result = await callTool(key, 'create_backup', { scope: 'deployments' });
         expect(result.isError).to.equal(true);
         expect(result.content[0].text).to.contain('Name at least one deployment.');
       });
 
       it('fails without a backup password', async () => {
-        const key = enableServer();
-        setToolOverrides({ create_backup: true });
+        const key = await enableServer();
+        await setToolOverrides({ create_backup: true });
         const result = await callTool(key, 'create_backup', { scope: 'settings' });
         expect(result.isError).to.equal(true);
         expect(result.content[0].text).to.contain('Set a backup password first.');
@@ -452,18 +451,18 @@ describe('MCP endpoint', () => {
       let dir;
       let dbFile;
 
-      beforeEach(() => {
+      beforeEach(async () => {
         dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-mcp-sql-'));
         dbFile = path.join(dir, 'app.db');
         const db = new Database(dbFile);
         db.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
           INSERT INTO users (name) VALUES ('ada'), ('bob');`);
         db.close();
-        getDb().prepare('DELETE FROM sql_connections').run();
+        await getDb().run('DELETE FROM sql_connections');
       });
 
-      afterEach(() => {
-        getDb().prepare('DELETE FROM sql_connections').run();
+      afterEach(async () => {
+        await getDb().run('DELETE FROM sql_connections');
         fs.rmSync(dir, { recursive: true, force: true });
       });
 
@@ -478,14 +477,14 @@ describe('MCP endpoint', () => {
       };
 
       it('reads by default and keeps write_database off', async () => {
-        const key = enableServer();
+        const key = await enableServer();
         const names = (await rpc(key, 'tools/list')).body.result.tools.map((tool) => tool.name);
         expect(names).to.include.members(['list_databases', 'query_database']);
         expect(names).to.not.include('write_database');
       });
 
       it('lists the connections without passwords, and says which tools can use', async () => {
-        const key = enableServer();
+        const key = await enableServer();
         await sqlite(true);
         await createConnection({
           name: 'Shop',
@@ -508,7 +507,7 @@ describe('MCP endpoint', () => {
       });
 
       it('names the tables and columns of a connection', async () => {
-        const key = enableServer();
+        const key = await enableServer();
         await sqlite(true);
         const { connection, schemas } = answer(await callTool(key, 'list_databases', { connection: 'app db' }));
         expect(connection.name).to.equal('App DB');
@@ -524,7 +523,7 @@ describe('MCP endpoint', () => {
       });
 
       it('query_database reads rows and refuses a statement that writes', async () => {
-        const key = enableServer();
+        const key = await enableServer();
         const { id } = await sqlite(false);
         const rows = answer(
           await callTool(key, 'query_database', {
@@ -548,8 +547,8 @@ describe('MCP endpoint', () => {
       });
 
       it('write_database changes data once it is on, but not over a read-only connection', async () => {
-        const key = enableServer();
-        setToolOverrides({ write_database: true });
+        const key = await enableServer();
+        await setToolOverrides({ write_database: true });
         const tools = (await rpc(key, 'tools/list')).body.result.tools;
         expect(tools.find((tool) => tool.name === 'write_database').annotations.destructiveHint).to.equal(true);
 
@@ -562,7 +561,7 @@ describe('MCP endpoint', () => {
         );
         expect(done.affected).to.equal(1);
 
-        getDb().prepare('DELETE FROM sql_connections').run();
+        await getDb().run('DELETE FROM sql_connections');
         await sqlite(true);
         const refused = await callTool(key, 'write_database', { connection: 'App DB', sql: 'DELETE FROM users' });
         expect(refused.isError).to.equal(true);
@@ -575,7 +574,7 @@ describe('MCP endpoint', () => {
     });
 
     it('get_host_metrics returns the current reading and the history', async () => {
-      const key = enableServer();
+      const key = await enableServer();
       const result = await callTool(key, 'get_host_metrics');
       const body = JSON.parse(result.content[0].text);
       expect(body).to.have.property('current');

@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import app from '../lib/transport/server.js';
 import config from '../lib/config.js';
 import { getDb } from '../lib/storage/db.js';
+import { getActiveDbConfig } from '../lib/service/databaseStartup.js';
 import {
   addMonitored,
   getAlertPrefs,
@@ -26,12 +27,11 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /** Remove all alerting and monitoring rows between tests. */
-function cleanDb() {
-  const db = getDb();
-  db.prepare('DELETE FROM alerting_settings').run();
-  db.prepare('DELETE FROM log_entries').run();
-  db.prepare('DELETE FROM metrics_history').run();
-  db.prepare('DELETE FROM monitored_processes').run();
+async function cleanDb() {
+  await getDb().run('DELETE FROM alerting_settings');
+  await getDb().run('DELETE FROM log_entries');
+  await getDb().run('DELETE FROM metrics_history');
+  await getDb().run('DELETE FROM monitored_processes');
 }
 
 /** Log in and return { cookie, csrfToken }. */
@@ -178,15 +178,17 @@ describe('POST /api/alerting/test/alerta', () => {
         },
       });
     expect(res.status).to.equal(200);
-    const value = (key) => getDb().prepare('SELECT value FROM alerting_settings WHERE key = ?').get(key)?.value;
-    expect(value('reporter.alerta.url')).to.equal('https://alerta.example.com');
-    expect(value('reporter.alerta.targets')).to.equal(undefined);
+    const value = async (key) => (await getDb().get('SELECT value FROM alerting_settings WHERE key = ?', [key]))?.value;
+    expect(await value('reporter.alerta.url')).to.equal('https://alerta.example.com');
+    expect(await value('reporter.alerta.targets')).to.equal(undefined);
   });
 
   it('never hands a stale stored key to the UI', async () => {
-    getDb()
-      .prepare('INSERT INTO alerting_settings (key, value, updated_at) VALUES (?, ?, ?)')
-      .run('reporter.alerta.targets', 'chriz, katha', Date.now());
+    await getDb().run('INSERT INTO alerting_settings (key, value, updated_at) VALUES (?, ?, ?)', [
+      'reporter.alerta.targets',
+      'chriz, katha',
+      Date.now(),
+    ]);
     const { cookie } = await getAuthSession();
     const res = await request(app).get('/api/alerting/settings').set('Cookie', cookie);
     expect(res.status).to.equal(200);
@@ -194,9 +196,11 @@ describe('POST /api/alerting/test/alerta', () => {
   });
 
   it('never returns the backup settings, the password above all', async () => {
-    getDb()
-      .prepare('INSERT INTO alerting_settings (key, value, updated_at) VALUES (?, ?, ?)')
-      .run('backup.password', 'correct horse', Date.now());
+    await getDb().run('INSERT INTO alerting_settings (key, value, updated_at) VALUES (?, ?, ?)', [
+      'backup.password',
+      'correct horse',
+      Date.now(),
+    ]);
     const { cookie } = await getAuthSession();
     const res = await request(app).get('/api/alerting/settings').set('Cookie', cookie);
     expect(res.status).to.equal(200);
@@ -241,9 +245,23 @@ describe('GET /api/auth/session (config block)', () => {
       'maxLogBytesPerFile',
       'metricsRetentionMs',
       'logsRetentionMs',
-      'sqliteDbPath',
+      'database',
       'deployBaseDir',
     );
+  });
+
+  it('reports the database it runs on in the session config', async () => {
+    const { cookie } = await getAuthSession();
+    const res = await request(app).get('/api/auth/session').set('Cookie', cookie);
+    expect(res.body.config).to.not.have.property('sqliteDbPath');
+    // The database test/setup.mjs opened, not the SQLite default the empty .env would name.
+    const active = getActiveDbConfig();
+    expect(res.body.config.database).to.deep.equal(
+      active.client === 'postgres'
+        ? { client: 'postgres', host: active.pg.host, port: active.pg.port, database: active.pg.database }
+        : { client: 'sqlite', path: ':memory:' },
+    );
+    expect(JSON.stringify(res.body)).to.not.include('"password"');
   });
 
   it('returns the absolute deploy base directory for the deploy form preview', async () => {
@@ -274,6 +292,47 @@ describe('GET /api/settings/general', () => {
     // Raw env key names are returned (not camelCase field names).
     expect(res.body.settings.HOST).to.be.a('string');
     expect(res.body.settings.PORT).to.be.a('string');
+  });
+});
+
+describe('database keys on the General settings', () => {
+  const dbEnv = 'DB_CLIENT=sqlite\nSQLITE_DB_PATH=/data/h.db\nPG_HOST=db\nPG_PASSWORD=s3cret\nPORT=3030\n';
+
+  it('never returns PG_PASSWORD from the General settings', async () => {
+    fs.writeFileSync(config.ENV_FILE_PATH, dbEnv, 'utf8');
+    const { cookie } = await getAuthSession();
+    const res = await request(app).get('/api/settings/general').set('Cookie', cookie);
+    expect(res.status).to.equal(200);
+    expect(res.body.settings).to.not.have.property('PG_PASSWORD');
+    expect(JSON.stringify(res.body)).to.not.include('s3cret');
+    expect(res.body.databasePasswordSet).to.equal(true);
+    expect(res.body.settings.PG_HOST).to.equal('db');
+  });
+
+  it('ignores database keys posted to the General settings', async () => {
+    fs.writeFileSync(config.ENV_FILE_PATH, dbEnv, 'utf8');
+    const { cookie, csrfToken } = await getAuthSession();
+    const res = await request(app)
+      .post('/api/settings/general')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', csrfToken)
+      .send({
+        settings: {
+          DB_CLIENT: 'postgres',
+          PG_PASSWORD: 'evil',
+          SQLITE_DB_PATH: '/evil',
+          PG_HOST: 'evil',
+          PORT: '4000',
+        },
+      });
+    expect(res.status).to.equal(200);
+    const written = fs.readFileSync(config.ENV_FILE_PATH, 'utf8');
+    expect(written).to.include('DB_CLIENT=sqlite');
+    expect(written).to.include('PG_PASSWORD=s3cret');
+    expect(written).to.include('SQLITE_DB_PATH=/data/h.db');
+    expect(written).to.include('PG_HOST=db');
+    expect(written).to.not.include('evil');
+    expect(written).to.include('PORT=4000');
   });
 });
 
@@ -335,7 +394,7 @@ describe('POST /api/notification-prefs', () => {
   });
 
   it('updates alerts_enabled on a monitored process and returns correct shape', async () => {
-    addMonitored('pref-test-app');
+    await addMonitored('pref-test-app');
 
     const { cookie, csrfToken } = await getAuthSession();
     const res = await request(app)
@@ -362,7 +421,7 @@ describe('POST /api/notification-prefs', () => {
   }
 
   it('adds an ignore pattern and answers with the stored list', async () => {
-    addMonitored('pref-ignore-app');
+    await addMonitored('pref-ignore-app');
 
     const res = await postPrefs({
       pm2Name: 'pref-ignore-app',
@@ -372,13 +431,13 @@ describe('POST /api/notification-prefs', () => {
     expect(res.status).to.equal(200);
     expect(res.body.alertIgnorePatterns).to.deep.equal(['%Registration%not yet started%']);
     expect(res.body).to.not.have.property('alertsEnabled');
-    expect(getAlertPrefs('pref-ignore-app').ignorePatterns).to.deep.equal(['%Registration%not yet started%']);
-    expect(getAlertsEnabled('pref-ignore-app')).to.equal(true);
+    expect((await getAlertPrefs('pref-ignore-app')).ignorePatterns).to.deep.equal(['%Registration%not yet started%']);
+    expect(await getAlertsEnabled('pref-ignore-app')).to.equal(true);
   });
 
   it('applies a change to the stored list, so a change made elsewhere is kept', async () => {
-    addMonitored('pref-ignore-app');
-    setAlertIgnorePatterns('pref-ignore-app', ['first']);
+    await addMonitored('pref-ignore-app');
+    await setAlertIgnorePatterns('pref-ignore-app', ['first']);
 
     // A client still showing an empty list adds a second pattern.
     const res = await postPrefs({ pm2Name: 'pref-ignore-app', addAlertIgnorePattern: 'second' });
@@ -388,19 +447,19 @@ describe('POST /api/notification-prefs', () => {
   });
 
   it('removes one ignore pattern and keeps the others', async () => {
-    addMonitored('pref-ignore-app');
-    setAlertIgnorePatterns('pref-ignore-app', ['first', 'second']);
+    await addMonitored('pref-ignore-app');
+    await setAlertIgnorePatterns('pref-ignore-app', ['first', 'second']);
 
     const res = await postPrefs({ pm2Name: 'pref-ignore-app', removeAlertIgnorePattern: 'first' });
 
     expect(res.status).to.equal(200);
     expect(res.body.alertIgnorePatterns).to.deep.equal(['second']);
-    expect(getAlertPrefs('pref-ignore-app').ignorePatterns).to.deep.equal(['second']);
+    expect((await getAlertPrefs('pref-ignore-app')).ignorePatterns).to.deep.equal(['second']);
   });
 
   it('does not add a pattern the list holds in another spelling', async () => {
-    addMonitored('pref-ignore-app');
-    setAlertIgnorePatterns('pref-ignore-app', ['Timeout']);
+    await addMonitored('pref-ignore-app');
+    await setAlertIgnorePatterns('pref-ignore-app', ['Timeout']);
 
     const res = await postPrefs({ pm2Name: 'pref-ignore-app', addAlertIgnorePattern: 'timeout' });
 
@@ -409,12 +468,12 @@ describe('POST /api/notification-prefs', () => {
   });
 
   it('rejects an ignore pattern that would ignore every message', async () => {
-    addMonitored('pref-ignore-app');
+    await addMonitored('pref-ignore-app');
 
     const res = await postPrefs({ pm2Name: 'pref-ignore-app', addAlertIgnorePattern: '%' });
 
     expect(res.status).to.equal(400);
-    expect(getAlertPrefs('pref-ignore-app').ignorePatterns).to.deep.equal([]);
+    expect((await getAlertPrefs('pref-ignore-app')).ignorePatterns).to.deep.equal([]);
   });
 
   it('answers 404 to a pattern change for a process that is not monitored', async () => {
@@ -424,8 +483,8 @@ describe('POST /api/notification-prefs', () => {
   });
 
   it('stores nothing when one part of a combined change is invalid', async () => {
-    addMonitored('pref-ignore-app');
-    setAlertIgnorePatterns(
+    await addMonitored('pref-ignore-app');
+    await setAlertIgnorePatterns(
       'pref-ignore-app',
       Array.from({ length: 50 }, (_, i) => `p${i}`),
     );
@@ -437,8 +496,8 @@ describe('POST /api/notification-prefs', () => {
     });
 
     expect(res.status).to.equal(400);
-    expect(getAlertsEnabled('pref-ignore-app')).to.equal(true);
-    expect(getAlertPrefs('pref-ignore-app').ignorePatterns).to.have.length(50);
+    expect(await getAlertsEnabled('pref-ignore-app')).to.equal(true);
+    expect((await getAlertPrefs('pref-ignore-app')).ignorePatterns).to.have.length(50);
   });
 
   it('rejects a request that changes nothing', async () => {
@@ -457,5 +516,57 @@ describe('POST /api/notification-prefs', () => {
 
     expect(res.status).to.equal(200);
     expect(res.body.ok).to.equal(true);
+  });
+});
+
+describe('POST /api/database/choice (first-run card)', () => {
+  beforeEach(cleanDb);
+
+  /**
+   * Post a body to the choice route; the CSRF token is single use, so every
+   * call signs in anew.
+   *
+   * @param {object} body
+   * @returns {Promise<import('supertest').Response>}
+   */
+  async function postChoice(body) {
+    const { cookie, csrfToken } = await getAuthSession();
+    return request(app).post('/api/database/choice').set('Cookie', cookie).set('X-CSRF-Token', csrfToken).send(body);
+  }
+
+  it('answers 401 without a session', async () => {
+    const res = await request(app).post('/api/database/choice').send({ keep: 'sqlite' });
+    expect(res.status).to.equal(401);
+  });
+
+  it('needs the CSRF token', async () => {
+    const { cookie } = await getAuthSession();
+    const res = await request(app).post('/api/database/choice').set('Cookie', cookie).send({ keep: 'sqlite' });
+    expect(res.status).to.equal(403);
+  });
+
+  it('answers 400 for any body but { keep: "sqlite" }', async () => {
+    for (const body of [{}, { keep: 'postgres' }, { keep: 1 }, { keep: 'SQLite' }]) {
+      const res = await postChoice(body);
+      expect(res.status, JSON.stringify(body)).to.equal(400);
+    }
+    const { cookie } = await getAuthSession();
+    const page = await request(app).get('/api/settings/database').set('Cookie', cookie);
+    expect(page.body.choiceMade).to.equal(false);
+  });
+
+  it('sets the choice, which GET /api/settings/database then reports', async () => {
+    const res = await postChoice({ keep: 'sqlite' });
+    expect(res.status).to.equal(200);
+    const { cookie } = await getAuthSession();
+    const page = await request(app).get('/api/settings/database').set('Cookie', cookie);
+    expect(page.body.choiceMade).to.equal(true);
+  });
+
+  it('keeps database.choiceMade out of the alerting settings', async () => {
+    await postChoice({ keep: 'sqlite' });
+    const { cookie } = await getAuthSession();
+    const res = await request(app).get('/api/alerting/settings').set('Cookie', cookie);
+    expect(res.body.settings).to.not.have.property('database.choiceMade');
   });
 });

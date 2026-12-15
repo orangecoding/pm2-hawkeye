@@ -15,8 +15,8 @@ import { getMcpSettings } from '../lib/storage/mcpSettingsStorage.js';
 import { TOOLS } from '../lib/transport/mcpTools.js';
 
 /** Remove every MCP setting between tests. */
-function cleanDb() {
-  getDb().prepare("DELETE FROM alerting_settings WHERE key LIKE 'mcp.%'").run();
+async function cleanDb() {
+  await getDb().run("DELETE FROM alerting_settings WHERE key LIKE 'mcp.%'");
 }
 
 /** Log in and return the session cookie. */
@@ -87,10 +87,10 @@ describe('MCP settings API', () => {
     expect(res.status).to.equal(200);
     const restart = res.body.tools.find((tool) => tool.name === 'restart_process');
     expect(restart.enabled).to.equal(true);
-    expect(getMcpSettings().toolOverrides).to.deep.equal({ restart_process: true, get_logs: false });
+    expect((await getMcpSettings()).toolOverrides).to.deep.equal({ restart_process: true, get_logs: false });
 
     await post(cookie, '/api/mcp/settings', { tools: { restart_process: false, get_logs: true } });
-    expect(getMcpSettings().toolOverrides).to.deep.equal({});
+    expect((await getMcpSettings()).toolOverrides).to.deep.equal({});
   });
 
   it('rejects unknown tools and non-boolean values', async () => {

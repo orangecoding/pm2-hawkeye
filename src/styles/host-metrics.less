@@ -48,15 +48,25 @@
   color: var(--text-dim);
 
   /* Pressure is a real signal, so it is allowed to colour the number. */
-  &[data-level='warn'] { color: var(--warning); }
-  &[data-level='critical'] { color: var(--critical); }
+  &[data-level='warn'] {
+    color: var(--warning);
+  }
+  &[data-level='critical'] {
+    color: var(--critical);
+  }
 }
 
 @media (max-width: 60rem) {
-  .host-readout-label { display: none; }
-  .host-readout { gap: var(--s-3); }
+  .host-readout-label {
+    display: none;
+  }
+  .host-readout {
+    gap: var(--s-3);
+  }
 }
 
 @media (max-width: 45rem) {
-  .host-readout { display: none; }
+  .host-readout {
+    display: none;
+  }
 }

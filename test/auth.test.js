@@ -4,9 +4,16 @@
  */
 
 import { expect } from 'chai';
+import request from 'supertest';
 import * as auth from '../lib/security/auth.js';
 import { getClientIdentity, getRateLimitIdentity, sanitizeForLog } from '../lib/security/security.js';
+import { isPasswordLoginEnabled } from '../lib/security/passkeys.js';
 import config from '../lib/config.js';
+import app from '../lib/transport/server.js';
+import logger from '../lib/service/logger.js';
+import { swapDb } from '../lib/storage/db.js';
+import { DatabaseUnavailableError } from '../lib/storage/postgresAdapter.js';
+import { captureLogs, unavailableDb } from './helpers/unavailableDb.js';
 
 describe('Authentication Logic (auth.js)', () => {
   describe('client identity', () => {
@@ -160,5 +167,53 @@ describe('Authentication Logic (auth.js)', () => {
       // After purge the identity should have no lockout remaining
       expect(auth.getPenalty(identity, Date.now())).to.equal(0);
     });
+  });
+});
+
+describe('database startup: sign-in without a database', () => {
+  let restore;
+  let logs;
+
+  beforeEach(() => {
+    logs = captureLogs(logger);
+    restore = swapDb(unavailableDb());
+  });
+
+  afterEach(() => {
+    restore();
+    logs.restore();
+  });
+
+  it('names AUTH_FORCE_PASSWORD_LOGIN when sign-in cannot read the database', async () => {
+    const password = await request(app)
+      .post('/api/auth/login')
+      .set('X-Forwarded-For', '198.51.100.93')
+      .send({ username: 'admin', password: 'admin' });
+    expect(password.status).to.equal(503);
+    expect(password.body.error).to.include('AUTH_FORCE_PASSWORD_LOGIN=1');
+    expect(password.headers['set-cookie']).to.equal(undefined);
+
+    const passkey = await request(app)
+      .post('/api/auth/passkey/login')
+      .set('X-Forwarded-For', '198.51.100.93')
+      .send({ response: { id: 'abc' } });
+    expect(passkey.status).to.equal(503);
+    expect(passkey.body.error).to.include('AUTH_FORCE_PASSWORD_LOGIN=1');
+
+    const methods = await request(app).get('/api/auth/methods');
+    expect(methods.status).to.equal(503);
+    expect(methods.body.error).to.include('AUTH_FORCE_PASSWORD_LOGIN=1');
+  });
+
+  it('signs in with the password and no database when forced', async () => {
+    expect(await isPasswordLoginEnabled({ forced: true })).to.equal(true);
+    expect(auth.verifyCredentials('admin', 'admin')).to.equal(true);
+    let error;
+    try {
+      await isPasswordLoginEnabled({ forced: false });
+    } catch (err) {
+      error = err;
+    }
+    expect(error).to.be.instanceOf(DatabaseUnavailableError);
   });
 });

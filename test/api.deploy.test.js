@@ -20,8 +20,8 @@ import { getDb } from '../lib/storage/db.js';
 import { createDeployment, setDeploying } from '../lib/storage/deploymentStorage.js';
 import app from '../lib/transport/server.js';
 
-function cleanDb() {
-  getDb().prepare('DELETE FROM deployments').run();
+async function cleanDb() {
+  await getDb().run('DELETE FROM deployments');
 }
 
 /** Log in and return session cookie + CSRF token. */
@@ -214,7 +214,7 @@ describe('Deployment API', () => {
 
   it('POST /api/deployments/:id/rollback returns 400 for a release name that is not one', async () => {
     const { cookie, csrfToken } = await getAuthSession();
-    const { id } = createDeployment({
+    const { id } = await createDeployment({
       pm2Name: 'rollback-app',
       repoUrl: 'https://github.com/owner/repo',
       branch: 'master',
@@ -233,7 +233,7 @@ describe('Deployment API', () => {
 
   it('POST /api/deployments/:id/rollback returns 409 while a deployment runs', async () => {
     const { cookie, csrfToken } = await getAuthSession();
-    const { id } = createDeployment({
+    const { id } = await createDeployment({
       pm2Name: 'rollback-busy-app',
       repoUrl: 'https://github.com/owner/repo',
       branch: 'master',
@@ -241,7 +241,7 @@ describe('Deployment API', () => {
       startScript: 'index.js',
       installCmd: 'skip',
     });
-    setDeploying(id, true);
+    await setDeploying(id, true);
     const res = await request(app)
       .post(`/api/deployments/${id}/rollback`)
       .set('Cookie', cookie)
@@ -265,16 +265,18 @@ describe('Deployment API', () => {
     });
 
     /** A deployment that was never deployed, using `envFile` as its env file. */
-    function createEnvApp(envFile) {
-      return createDeployment({
-        pm2Name: 'env-app',
-        repoUrl: 'https://github.com/owner/repo',
-        branch: 'master',
-        deployPath: path.join(dir, 'apps', 'env-app'),
-        startScript: 'index.js',
-        installCmd: 'skip',
-        pm2Options: { env_file: envFile },
-      }).id;
+    async function createEnvApp(envFile) {
+      return (
+        await createDeployment({
+          pm2Name: 'env-app',
+          repoUrl: 'https://github.com/owner/repo',
+          branch: 'master',
+          deployPath: path.join(dir, 'apps', 'env-app'),
+          startScript: 'index.js',
+          installCmd: 'skip',
+          pm2Options: { env_file: envFile },
+        })
+      ).id;
     }
 
     async function put(id, body) {
@@ -288,7 +290,7 @@ describe('Deployment API', () => {
     }
 
     it('PUT writes the env file and creates its folder', async () => {
-      const id = createEnvApp(envPath);
+      const id = await createEnvApp(envPath);
       const res = await put(id, { pm2Options: { env_file: envPath }, envFileContent: 'TOKEN=abc\r\nPORT=3000' });
       expect(res.status).to.equal(200);
       expect(fs.readFileSync(envPath, 'utf8')).to.equal('TOKEN=abc\nPORT=3000\n');
@@ -299,7 +301,7 @@ describe('Deployment API', () => {
       fs.mkdirSync(path.dirname(envPath), { recursive: true });
       fs.writeFileSync(envPath, 'TOKEN=old\n');
       const before = fs.statSync(envPath).mtimeMs;
-      const id = createEnvApp(envPath);
+      const id = await createEnvApp(envPath);
       const res = await put(id, { pm2Options: { env_file: envPath } });
       expect(res.status).to.equal(200);
       expect(fs.readFileSync(envPath, 'utf8')).to.equal('TOKEN=old\n');
@@ -307,7 +309,7 @@ describe('Deployment API', () => {
     });
 
     it('PUT refuses content for an env file from the repository', async () => {
-      const id = createEnvApp('.env');
+      const id = await createEnvApp('.env');
       const res = await put(id, { pm2Options: { env_file: '.env' }, envFileContent: 'TOKEN=abc' });
       expect(res.status).to.equal(400);
       expect(res.body.error).to.match(/absolute/);
@@ -331,7 +333,7 @@ describe('Deployment API', () => {
 
     it('GET /api/deployments/env-file reads the file, or says it would be created', async () => {
       const { cookie } = await getAuthSession();
-      const id = createEnvApp(envPath);
+      const id = await createEnvApp(envPath);
       const missing = await request(app)
         .get('/api/deployments/env-file')
         .query({ path: envPath, deploymentId: id })
@@ -382,7 +384,7 @@ describe('Deployment API', () => {
 
   it('POST /api/deployments/:id/restart returns 409 for a deployment that never deployed', async () => {
     const { cookie, csrfToken } = await getAuthSession();
-    const { id } = createDeployment({
+    const { id } = await createDeployment({
       pm2Name: 'restart-new-app',
       repoUrl: 'https://github.com/owner/repo',
       branch: 'master',
@@ -421,7 +423,7 @@ describe('Deployment API', () => {
       .set('X-CSRF-Token', sessionRes.body.csrfToken);
     expect(busyRes.status).to.equal(409);
 
-    setDeploying(deploymentId, false);
+    await setDeploying(deploymentId, false);
     const sessionRes2 = await request(app).get('/api/auth/session').set('Cookie', cookie);
     const csrfToken2 = sessionRes2.body.csrfToken;
 
@@ -501,7 +503,7 @@ describe('Deployment API', () => {
 
     // The create above kicks off a fire-and-forget deploy, and edits are
     // rejected while one is in progress.
-    setDeploying(createRes.body.deploymentId, false);
+    await setDeploying(createRes.body.deploymentId, false);
 
     const sessionRes = await request(app).get('/api/auth/session').set('Cookie', cookie);
 
@@ -539,7 +541,7 @@ describe('Deployment API', () => {
       .set('X-CSRF-Token', csrfToken)
       .set('Content-Type', 'application/json')
       .send(validBody);
-    setDeploying(createRes.body.deploymentId, false);
+    await setDeploying(createRes.body.deploymentId, false);
 
     const sessionRes = await request(app).get('/api/auth/session').set('Cookie', cookie);
     const putRes = await request(app)

@@ -26,109 +26,112 @@ import {
   getCustomMetrics,
 } from '../lib/storage/metricsStorage.js';
 import Database from 'better-sqlite3';
-import { insertLogEntry, getLogEntries, purgeOldLogs } from '../lib/storage/logStorage.js';
+import {
+  insertLogEntry,
+  insertLogEntries,
+  getLogEntries,
+  getLastLogEntry,
+  getLogEntriesSince,
+  purgeOldLogs,
+} from '../lib/storage/logStorage.js';
 import { compactDb, getDb } from '../lib/storage/db.js';
 import { up as migrateLogEntries } from '../lib/storage/migrations/009.log-entries-plain-text.js';
 
 // Helper to clean tables between tests.
-function cleanDb() {
-  const db = getDb();
-  db.prepare('DELETE FROM log_entries').run();
-  db.prepare('DELETE FROM metrics_history').run();
-  db.prepare('DELETE FROM custom_metrics_history').run();
-  db.prepare('DELETE FROM monitored_processes').run();
+async function cleanDb() {
+  await getDb().run('DELETE FROM log_entries');
+  await getDb().run('DELETE FROM metrics_history');
+  await getDb().run('DELETE FROM custom_metrics_history');
+  await getDb().run('DELETE FROM monitored_processes');
 }
 
 describe('monitoringStorage', () => {
   beforeEach(cleanDb);
 
-  it('starts with no monitored processes', () => {
-    assert.deepEqual(getAllMonitored(), []);
+  it('starts with no monitored processes', async () => {
+    assert.deepEqual(await getAllMonitored(), []);
   });
 
-  it('addMonitored creates a new record', () => {
-    const row = addMonitored('my-app');
+  it('addMonitored creates a new record', async () => {
+    const row = await addMonitored('my-app');
     assert.ok(row.id, 'should have an id');
     assert.equal(row.pm2_name, 'my-app');
     assert.equal(row.is_orphan, 0);
   });
 
-  it('isMonitored returns true after adding', () => {
-    addMonitored('my-app');
-    assert.equal(isMonitored('my-app'), true);
-    assert.equal(isMonitored('other-app'), false);
+  it('isMonitored returns true after adding', async () => {
+    await addMonitored('my-app');
+    assert.equal(await isMonitored('my-app'), true);
+    assert.equal(await isMonitored('other-app'), false);
   });
 
-  it('removeMonitored removes the record', () => {
-    addMonitored('my-app');
-    removeMonitored('my-app');
-    assert.equal(isMonitored('my-app'), false);
+  it('removeMonitored removes the record', async () => {
+    await addMonitored('my-app');
+    await removeMonitored('my-app');
+    assert.equal(await isMonitored('my-app'), false);
   });
 
-  it('getByPm2Name returns the record', () => {
-    addMonitored('my-app');
-    const row = getByPm2Name('my-app');
+  it('getByPm2Name returns the record', async () => {
+    await addMonitored('my-app');
+    const row = await getByPm2Name('my-app');
     assert.ok(row);
     assert.equal(row.pm2_name, 'my-app');
   });
 
-  it('getByPm2Name returns undefined for unknown name', () => {
-    assert.equal(getByPm2Name('unknown'), undefined);
+  it('getByPm2Name returns undefined for unknown name', async () => {
+    assert.equal(await getByPm2Name('unknown'), undefined);
   });
 
-  it('reconcileOrphans marks missing processes as orphans', () => {
-    addMonitored('app-a');
-    addMonitored('app-b');
-    reconcileOrphans(['app-a']); // app-b is no longer active
-    assert.equal(getByPm2Name('app-a').is_orphan, 0);
-    assert.equal(getByPm2Name('app-b').is_orphan, 1);
+  it('reconcileOrphans marks missing processes as orphans', async () => {
+    await addMonitored('app-a');
+    await addMonitored('app-b');
+    await reconcileOrphans(['app-a']); // app-b is no longer active
+    assert.equal((await getByPm2Name('app-a')).is_orphan, 0);
+    assert.equal((await getByPm2Name('app-b')).is_orphan, 1);
   });
 
-  it('reconcileOrphans un-orphans processes that return', () => {
-    addMonitored('app-a');
-    reconcileOrphans([]);
-    assert.equal(getByPm2Name('app-a').is_orphan, 1);
-    reconcileOrphans(['app-a']);
-    assert.equal(getByPm2Name('app-a').is_orphan, 0);
+  it('reconcileOrphans un-orphans processes that return', async () => {
+    await addMonitored('app-a');
+    await reconcileOrphans([]);
+    assert.equal((await getByPm2Name('app-a')).is_orphan, 1);
+    await reconcileOrphans(['app-a']);
+    assert.equal((await getByPm2Name('app-a')).is_orphan, 0);
   });
 });
 
 describe('metricsStorage', () => {
   beforeEach(cleanDb);
 
-  it('insertMetric and getMetrics round-trip', () => {
-    const { id } = addMonitored('metrics-app');
-    insertMetric(id, 12.5, 1024 * 1024);
-    insertMetric(id, 20.0, 2 * 1024 * 1024);
+  it('insertMetric and getMetrics round-trip', async () => {
+    const { id } = await addMonitored('metrics-app');
+    await insertMetric(id, 12.5, 1024 * 1024);
+    await insertMetric(id, 20.0, 2 * 1024 * 1024);
 
-    const samples = getMetrics(id);
+    const samples = await getMetrics(id);
     assert.equal(samples.length, 2);
     assert.equal(samples[0].cpu, 12.5);
     assert.equal(samples[1].cpu, 20.0);
     assert.ok(samples[0].sampled_at <= samples[1].sampled_at, 'oldest first');
   });
 
-  it('getMetrics respects the limit parameter', () => {
-    const { id } = addMonitored('metrics-app');
-    for (let i = 0; i < 10; i++) insertMetric(id, i, i * 1000);
-    const samples = getMetrics(id, 3);
+  it('getMetrics respects the limit parameter', async () => {
+    const { id } = await addMonitored('metrics-app');
+    for (let i = 0; i < 10; i++) await insertMetric(id, i, i * 1000);
+    const samples = await getMetrics(id, 3);
     assert.equal(samples.length, 3);
   });
 
-  it('purgeOldMetrics removes records older than the retention window', () => {
-    const { id } = addMonitored('metrics-app');
-    const db = getDb();
+  it('purgeOldMetrics removes records older than the retention window', async () => {
+    const { id } = await addMonitored('metrics-app');
     // Insert a sample with an old timestamp.
-    db.prepare('INSERT INTO metrics_history (monitored_process_id, sampled_at, cpu, memory) VALUES (?, ?, ?, ?)').run(
-      id,
-      Date.now() - 90_000_000,
-      5,
-      500,
+    await getDb().run(
+      'INSERT INTO metrics_history (monitored_process_id, sampled_at, cpu, memory) VALUES (?, ?, ?, ?)',
+      [id, Date.now() - 90_000_000, 5, 500],
     );
-    insertMetric(id, 10, 1000);
+    await insertMetric(id, 10, 1000);
 
-    purgeOldMetrics(86_400_000); // 24 h
-    const remaining = getMetrics(id);
+    await purgeOldMetrics(86_400_000); // 24 h
+    const remaining = await getMetrics(id);
     assert.equal(remaining.length, 1);
     assert.equal(remaining[0].cpu, 10);
   });
@@ -137,18 +140,18 @@ describe('metricsStorage', () => {
 describe('metricsStorage custom metrics', () => {
   beforeEach(cleanDb);
 
-  it('insertCustomMetrics and getCustomMetrics round-trip, grouped by name', () => {
-    const { id } = addMonitored('custom-app');
-    insertCustomMetrics(id, [
+  it('insertCustomMetrics and getCustomMetrics round-trip, grouped by name', async () => {
+    const { id } = await addMonitored('custom-app');
+    await insertCustomMetrics(id, [
       { name: 'queue size', value: 3, unit: null },
       { name: 'Heap Usage', value: 40, unit: '%' },
     ]);
-    insertCustomMetrics(id, [
+    await insertCustomMetrics(id, [
       { name: 'queue size', value: 5, unit: null },
       { name: 'Heap Usage', value: 41.5, unit: '%' },
     ]);
 
-    const series = getCustomMetrics(id);
+    const series = await getCustomMetrics(id);
     assert.deepEqual(
       series.map((s) => [s.name, s.unit, s.samples.map((x) => x.value)]),
       [
@@ -158,26 +161,26 @@ describe('metricsStorage custom metrics', () => {
     );
   });
 
-  it('skips a metric whose value and unit did not change', () => {
-    const { id } = addMonitored('custom-app');
-    insertCustomMetrics(id, [{ name: 'jobs', value: 1, unit: null }]);
-    insertCustomMetrics(id, [{ name: 'jobs', value: 1, unit: null }]);
-    insertCustomMetrics(id, [{ name: 'jobs', value: 1, unit: 'req' }]);
+  it('skips a metric whose value and unit did not change', async () => {
+    const { id } = await addMonitored('custom-app');
+    await insertCustomMetrics(id, [{ name: 'jobs', value: 1, unit: null }]);
+    await insertCustomMetrics(id, [{ name: 'jobs', value: 1, unit: null }]);
+    await insertCustomMetrics(id, [{ name: 'jobs', value: 1, unit: 'req' }]);
 
-    const [jobs] = getCustomMetrics(id);
+    const [jobs] = await getCustomMetrics(id);
     assert.equal(jobs.samples.length, 2);
     assert.equal(jobs.unit, 'req');
   });
 
-  it('getCustomMetrics limits the samples per metric and keeps the newest', () => {
-    const { id } = addMonitored('custom-app');
+  it('getCustomMetrics limits the samples per metric and keeps the newest', async () => {
+    const { id } = await addMonitored('custom-app');
     for (let i = 0; i < 10; i++) {
-      insertCustomMetrics(id, [
+      await insertCustomMetrics(id, [
         { name: 'a', value: i, unit: null },
         { name: 'b', value: i * 2, unit: null },
       ]);
     }
-    const series = getCustomMetrics(id, 3);
+    const series = await getCustomMetrics(id, 3);
     assert.deepEqual(
       series.map((s) => s.samples.map((x) => x.value)),
       [
@@ -187,27 +190,26 @@ describe('metricsStorage custom metrics', () => {
     );
   });
 
-  it('purgeOldMetrics removes old custom samples too', () => {
-    const { id } = addMonitored('custom-app');
-    getDb()
-      .prepare(
-        'INSERT INTO custom_metrics_history (monitored_process_id, metric_name, unit, sampled_at, value) VALUES (?, ?, ?, ?, ?)',
-      )
-      .run(id, 'old', null, Date.now() - 90_000_000, 1);
-    insertCustomMetrics(id, [{ name: 'fresh', value: 2, unit: null }]);
+  it('purgeOldMetrics removes old custom samples too', async () => {
+    const { id } = await addMonitored('custom-app');
+    await getDb().run(
+      'INSERT INTO custom_metrics_history (monitored_process_id, metric_name, unit, sampled_at, value) VALUES (?, ?, ?, ?, ?)',
+      [id, 'old', null, Date.now() - 90_000_000, 1],
+    );
+    await insertCustomMetrics(id, [{ name: 'fresh', value: 2, unit: null }]);
 
-    purgeOldMetrics(86_400_000);
+    await purgeOldMetrics(86_400_000);
     assert.deepEqual(
-      getCustomMetrics(id).map((s) => s.name),
+      (await getCustomMetrics(id)).map((s) => s.name),
       ['fresh'],
     );
   });
 
-  it('drops custom samples when the process stops being monitored', () => {
-    const { id } = addMonitored('custom-app');
-    insertCustomMetrics(id, [{ name: 'jobs', value: 1, unit: null }]);
-    removeMonitored('custom-app');
-    const count = getDb().prepare('SELECT COUNT(*) AS n FROM custom_metrics_history').get().n;
+  it('drops custom samples when the process stops being monitored', async () => {
+    const { id } = await addMonitored('custom-app');
+    await insertCustomMetrics(id, [{ name: 'jobs', value: 1, unit: null }]);
+    await removeMonitored('custom-app');
+    const count = (await getDb().get('SELECT COUNT(*) AS n FROM custom_metrics_history')).n;
     assert.equal(count, 0);
   });
 });
@@ -215,74 +217,125 @@ describe('metricsStorage custom metrics', () => {
 describe('logStorage', () => {
   beforeEach(cleanDb);
 
-  it('insertLogEntry and getLogEntries round-trip', () => {
-    const { id } = addMonitored('log-app');
-    const log = 'hello world';
-    insertLogEntry(id, { loggedAt: Date.now(), logLevel: 'info', log });
+  it('stores log lines in call order', async () => {
+    const { id: procId } = await addMonitored('order-app');
+    await Promise.all(
+      Array.from({ length: 50 }, (_, i) =>
+        insertLogEntry(procId, { loggedAt: 1000 + i, logLevel: 'info', log: `l${i}` }),
+      ),
+    );
+    const rows = await getDb().all('SELECT log FROM log_entries WHERE monitored_process_id = ? ORDER BY id', [procId]);
+    assert.deepEqual(
+      rows.map((r) => r.log),
+      Array.from({ length: 50 }, (_, i) => `l${i}`),
+    );
+  });
 
-    const entries = getLogEntries(id);
+  it('getLastLogEntry and getLogEntriesSince read from the newest and an inclusive boundary', async () => {
+    const { id } = await addMonitored('since-app');
+    await insertLogEntries(id, [
+      { loggedAt: 100, logLevel: 'info', log: 'a' },
+      { loggedAt: 200, logLevel: 'info', log: 'b' },
+      { loggedAt: 200, logLevel: 'error', log: 'c' },
+    ]);
+    assert.equal((await getLastLogEntry(id)).logged_at, 200);
+    assert.deepEqual(
+      (await getLogEntriesSince(id, 200)).map((e) => e.log),
+      ['b', 'c'],
+    );
+    assert.equal((await getLogEntriesSince(id, 100)).length, 3);
+  });
+
+  it('insertLogEntries stores a batch in order, in one go', async () => {
+    const { id } = await addMonitored('batch-app');
+    await insertLogEntries(id, [
+      { loggedAt: 1, logLevel: 'info', log: 'a' },
+      { loggedAt: 2, logLevel: null, log: 'b' },
+    ]);
+    const rows = await getLogEntries(id);
+    assert.deepEqual(
+      rows.map((r) => r.log),
+      ['b', 'a'],
+    );
+  });
+
+  it('insertLogEntry and getLogEntries round-trip', async () => {
+    const { id } = await addMonitored('log-app');
+    const log = 'hello world';
+    await insertLogEntry(id, { loggedAt: Date.now(), logLevel: 'info', log });
+
+    const entries = await getLogEntries(id);
     assert.equal(entries.length, 1);
     assert.equal(entries[0].log_level, 'info');
     assert.equal(entries[0].log, log);
   });
 
-  it('getLogEntries respects the limit parameter', () => {
-    const { id } = addMonitored('log-app');
+  it('stores a log line without its NUL bytes', async () => {
+    const { id } = await addMonitored('nul-app');
+    await insertLogEntry(id, { loggedAt: 1, logLevel: 'info', log: 'one\u0000line' });
+    await insertLogEntries(id, [{ loggedAt: 2, logLevel: 'info', log: 'two\u0000\u0000lines' }]);
+    const logs = (await getLogEntries(id)).map((row) => row.log).sort();
+    assert.deepEqual(logs, ['oneline', 'twolines']);
+  });
+
+  it('getLogEntries respects the limit parameter', async () => {
+    const { id } = await addMonitored('log-app');
     const now = Date.now();
     for (let i = 0; i < 10; i++) {
-      insertLogEntry(id, {
+      await insertLogEntry(id, {
         loggedAt: now + i,
         logLevel: 'info',
         log: `line ${i}`,
       });
     }
-    const entries = getLogEntries(id, { limit: 3 });
+    const entries = await getLogEntries(id, { limit: 3 });
     assert.equal(entries.length, 3);
   });
 
-  it('getLogEntries keeps only the requested levels', () => {
-    const { id } = addMonitored('log-app');
+  it('getLogEntries keeps only the requested levels', async () => {
+    const { id } = await addMonitored('log-app');
     const now = Date.now();
-    ['info', 'error', 'warn', 'error', null].forEach((logLevel, i) => {
-      insertLogEntry(id, { loggedAt: now + i, logLevel, log: `line ${i}` });
-    });
-    const errors = getLogEntries(id, { levels: ['error'] });
+    const levels = ['info', 'error', 'warn', 'error', null];
+    for (let i = 0; i < levels.length; i++) {
+      await insertLogEntry(id, { loggedAt: now + i, logLevel: levels[i], log: `line ${i}` });
+    }
+    const errors = await getLogEntries(id, { levels: ['error'] });
     assert.deepEqual(
       errors.map((e) => e.log),
       ['line 3', 'line 1'],
     );
-    assert.equal(getLogEntries(id, { levels: ['error', 'warn'] }).length, 3);
-    assert.equal(getLogEntries(id, { levels: [] }).length, 5);
+    assert.equal((await getLogEntries(id, { levels: ['error', 'warn'] })).length, 3);
+    assert.equal((await getLogEntries(id, { levels: [] })).length, 5);
   });
 
-  it('getLogEntries respects the before parameter', () => {
-    const { id } = addMonitored('log-app');
+  it('getLogEntries respects the before parameter', async () => {
+    const { id } = await addMonitored('log-app');
     const base = Date.now();
     for (let i = 0; i < 5; i++) {
-      insertLogEntry(id, {
+      await insertLogEntry(id, {
         loggedAt: base + i * 1000,
         logLevel: 'info',
         log: `line ${i}`,
       });
     }
-    const entries = getLogEntries(id, { before: base + 3000 });
+    const entries = await getLogEntries(id, { before: base + 3000 });
     // Should only return entries with logged_at < base + 3000
     assert.ok(entries.every((e) => e.logged_at < base + 3000));
   });
 
-  it('paginates entries sharing a timestamp without skipping them', () => {
-    const { id } = addMonitored('cursor-app');
+  it('paginates entries sharing a timestamp without skipping them', async () => {
+    const { id } = await addMonitored('cursor-app');
     const timestamp = Date.now();
     for (let i = 0; i < 4; i++) {
-      insertLogEntry(id, {
+      await insertLogEntry(id, {
         loggedAt: timestamp,
         logLevel: 'info',
         log: `line ${i}`,
       });
     }
 
-    const first = getLogEntries(id, { limit: 2 });
-    const second = getLogEntries(id, {
+    const first = await getLogEntries(id, { limit: 2 });
+    const second = await getLogEntries(id, {
       limit: 2,
       before: first.at(-1).logged_at,
       beforeId: first.at(-1).id,
@@ -294,19 +347,18 @@ describe('logStorage', () => {
     );
   });
 
-  it('purgeOldLogs removes records older than the retention window', () => {
-    const { id } = addMonitored('log-app');
-    const db = getDb();
-    db.prepare('INSERT INTO log_entries (monitored_process_id, logged_at, log_level, log) VALUES (?, ?, ?, ?)').run(
+  it('purgeOldLogs removes records older than the retention window', async () => {
+    const { id } = await addMonitored('log-app');
+    await getDb().run('INSERT INTO log_entries (monitored_process_id, logged_at, log_level, log) VALUES (?, ?, ?, ?)', [
       id,
       Date.now() - 15 * 24 * 60 * 60 * 1000,
       'info',
       '{}',
-    );
-    insertLogEntry(id, { loggedAt: Date.now(), logLevel: 'info', log: '{}' });
+    ]);
+    await insertLogEntry(id, { loggedAt: Date.now(), logLevel: 'info', log: '{}' });
 
-    purgeOldLogs(14 * 24 * 60 * 60 * 1000);
-    const remaining = getLogEntries(id);
+    await purgeOldLogs(14 * 24 * 60 * 60 * 1000);
+    const remaining = await getLogEntries(id);
     assert.equal(remaining.length, 1);
   });
 });
@@ -355,20 +407,27 @@ describe('log entry migration to plain text', () => {
 describe('compactDb', () => {
   beforeEach(cleanDb);
 
-  it('runs the database with incremental auto-vacuum', () => {
-    assert.equal(getDb().pragma('auto_vacuum', { simple: true }), 2);
+  it('leaves the database usable', async () => {
+    await compactDb();
+    assert.equal((await getDb().get('SELECT 1 AS one')).one, 1);
   });
 
-  it('gives the pages of purged rows back', () => {
-    const { id } = addMonitored('log-app');
+  it('runs the database with incremental auto-vacuum', async function () {
+    if (getDb().dialect !== 'sqlite') this.skip(); // auto_vacuum is a SQLite mechanism
+    assert.equal((await getDb().get('PRAGMA auto_vacuum')).auto_vacuum, 2);
+  });
+
+  it('gives the pages of purged rows back', async function () {
+    if (getDb().dialect !== 'sqlite') this.skip(); // freelist pages and VACUUM are SQLite mechanisms
+    const { id } = await addMonitored('log-app');
     const old = Date.now() - 15 * 24 * 60 * 60 * 1000;
     const text = 'x'.repeat(2000);
-    for (let i = 0; i < 200; i++) insertLogEntry(id, { loggedAt: old, logLevel: 'info', log: text });
+    for (let i = 0; i < 200; i++) await insertLogEntry(id, { loggedAt: old, logLevel: 'info', log: text });
 
-    purgeOldLogs(14 * 24 * 60 * 60 * 1000);
-    assert.ok(getDb().pragma('freelist_count', { simple: true }) > 0);
+    await purgeOldLogs(14 * 24 * 60 * 60 * 1000);
+    assert.ok((await getDb().get('PRAGMA freelist_count')).freelist_count > 0);
 
-    compactDb();
-    assert.equal(getDb().pragma('freelist_count', { simple: true }), 0);
+    await compactDb();
+    assert.equal((await getDb().get('PRAGMA freelist_count')).freelist_count, 0);
   });
 });

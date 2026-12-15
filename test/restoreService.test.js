@@ -35,13 +35,13 @@ import {
 } from '../lib/service/restoreService.js';
 
 /** The staging folder a prepared restore unpacked into. */
-const getPendingDir = (restoreId) => path.join(stagingRoot(), `restore-${restoreId}`);
+const getPendingDir = async (restoreId) => path.join(await stagingRoot(), `restore-${restoreId}`);
 
 const noProcesses = { loadProcessList: async () => [] };
 
 /** A deployment record with shared data in `.shared/<name>/db`. */
-function makeDeployment(name) {
-  createDeployment({
+async function makeDeployment(name) {
+  await createDeployment({
     pm2Name: name,
     repoUrl: 'https://github.com/example/app.git',
     branch: 'master',
@@ -60,12 +60,11 @@ function makeDeployment(name) {
 describe('restoreService: prepare and plan', () => {
   let folder;
 
-  beforeEach(() => {
-    const db = getDb();
-    db.prepare('DELETE FROM deployments').run();
-    db.prepare('DELETE FROM alerting_settings').run();
+  beforeEach(async () => {
+    await getDb().run('DELETE FROM deployments');
+    await getDb().run('DELETE FROM alerting_settings');
     folder = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-restore-'));
-    saveBackupSettings({ folder });
+    await saveBackupSettings({ folder });
   });
 
   afterEach(() => {
@@ -74,10 +73,10 @@ describe('restoreService: prepare and plan', () => {
   });
 
   it('tries the stored password first, then asks for the one of the file', async () => {
-    setBackupPassword('first pass');
-    makeDeployment('app_a');
+    await setBackupPassword('first pass');
+    await makeDeployment('app_a');
     const { backup } = await createBackup({ deployments: ['app_a'], settings: false, trigger: 'manual' });
-    setBackupPassword('second pass');
+    await setBackupPassword('second pass');
 
     const asked = await prepareRestore({ file: backup.file }, noProcesses);
     assert.equal(asked.ok, false);
@@ -109,17 +108,17 @@ describe('restoreService: prepare and plan', () => {
   });
 
   it('refuses a file that is not a backup', async () => {
-    setBackupPassword('first pass');
-    fs.mkdirSync(stagingRoot(), { recursive: true });
+    await setBackupPassword('first pass');
+    fs.mkdirSync(await stagingRoot(), { recursive: true });
     const upload = 'upload-00000000-0000-4000-8000-000000000000.hkb';
-    fs.writeFileSync(path.join(stagingRoot(), upload), 'hello');
+    fs.writeFileSync(path.join(await stagingRoot(), upload), 'hello');
     const result = await prepareRestore({ upload }, noProcesses);
     assert.equal(result.status, 400);
     assert.match(result.error, /not a Hawkeye backup/);
   });
 
   it('refuses while a backup or restore runs', async () => {
-    setBackupPassword('first pass');
+    await setBackupPassword('first pass');
     const { backup } = await createBackup({ deployments: [], settings: true, trigger: 'manual' });
     let release;
     const held = withBackupLock(() => new Promise((resolve) => (release = resolve)));
@@ -130,7 +129,7 @@ describe('restoreService: prepare and plan', () => {
   });
 
   it('expires a restore nobody applied', async () => {
-    setBackupPassword('first pass');
+    await setBackupPassword('first pass');
     const { backup } = await createBackup({ deployments: [], settings: true, trigger: 'manual' });
     const prepared = await prepareRestore({ file: backup.file }, { ...noProcesses, expireMs: 20 });
     const { dir } = getPendingRestore(prepared.restoreId);
@@ -140,7 +139,7 @@ describe('restoreService: prepare and plan', () => {
   });
 
   it('cancel removes the staging folder', async () => {
-    setBackupPassword('first pass');
+    await setBackupPassword('first pass');
     const { backup } = await createBackup({ deployments: [], settings: true, trigger: 'manual' });
     const prepared = await prepareRestore({ file: backup.file }, noProcesses);
     const { dir } = getPendingRestore(prepared.restoreId);
@@ -297,7 +296,7 @@ describe('restoreService: apply', function () {
 
   /** A deployed app with `content` in its shared data. */
   async function deployedApp(name, content = `data of ${name}`) {
-    const created = createDeploymentRecord({
+    const created = await createDeploymentRecord({
       appName: name,
       repoUrl: REPO_URL,
       branch: 'main',
@@ -313,8 +312,8 @@ describe('restoreService: apply', function () {
   }
 
   /** Remove every trace of a deployment, as if the server had lost it. */
-  function forget(name) {
-    deleteDeployment(getDeploymentByName(name).id);
+  async function forget(name) {
+    await deleteDeployment((await getDeploymentByName(name)).id);
     pm2.processes.delete(name);
     fs.rmSync(path.join(config.DEPLOY_BASE_DIR, name), { recursive: true, force: true });
     fs.rmSync(path.join(config.DEPLOY_BASE_DIR, '.releases', name), { recursive: true, force: true });
@@ -338,11 +337,10 @@ describe('restoreService: apply', function () {
 
   const leftovers = (name) => fs.readdirSync(path.join(config.DEPLOY_BASE_DIR, '.shared', name)).sort();
 
-  beforeEach(() => {
-    const db = getDb();
-    db.prepare('DELETE FROM deployments').run();
-    db.prepare('DELETE FROM alerting_settings').run();
-    db.prepare('DELETE FROM monitored_processes').run();
+  beforeEach(async () => {
+    await getDb().run('DELETE FROM deployments');
+    await getDb().run('DELETE FROM alerting_settings');
+    await getDb().run('DELETE FROM monitored_processes');
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-restore-apply-'));
     folder = path.join(dir, 'backups');
     remote = path.join(dir, 'remote.git');
@@ -356,8 +354,8 @@ describe('restoreService: apply', function () {
     pm2 = fakePm2();
     clock = Date.UTC(2026, 11, 1, 12, 0, 0);
     order = [];
-    saveBackupSettings({ folder });
-    setBackupPassword('correct horse');
+    await saveBackupSettings({ folder });
+    await setBackupPassword('correct horse');
     envBefore = fs.readFileSync(config.ENV_FILE_PATH, 'utf8');
   });
 
@@ -373,7 +371,7 @@ describe('restoreService: apply', function () {
   it('restores a lost app with its shared data and deploys it', async () => {
     await deployedApp('app_x', 'backup data');
     const file = await backupOf(['app_x']);
-    forget('app_x');
+    await forget('app_x');
 
     const { prepared, state } = await restore(file, { deployments: ['app_x'], settings: false });
 
@@ -382,9 +380,9 @@ describe('restoreService: apply', function () {
     assert.equal(state.running, false);
     assert.equal(fs.readFileSync(sharedData('app_x'), 'utf8'), 'backup data');
     assert.equal(pm2.processes.get('app_x').pm2_env.status, 'online');
-    const record = getAllDeployments().find((d) => d.pm2_name === 'app_x');
+    const record = (await getAllDeployments()).find((d) => d.pm2_name === 'app_x');
     assert.equal(record.deploys[0].triggered_by, 'restore');
-    assert.equal(fs.existsSync(getPendingDir(prepared.restoreId)), false, 'the staging folder is gone');
+    assert.equal(fs.existsSync(await getPendingDir(prepared.restoreId)), false, 'the staging folder is gone');
   });
 
   it("replaces an existing app's data, keeps the old copy and stops the app right before the switch", async () => {
@@ -432,7 +430,7 @@ describe('restoreService: apply', function () {
     fs.writeFileSync(sharedData('app_x'), 'newer data');
     fs.mkdirSync(path.join(config.DEPLOY_BASE_DIR, '.shared', 'app_x', 'uploads'));
     fs.writeFileSync(path.join(config.DEPLOY_BASE_DIR, '.shared', 'app_x', 'uploads', 'u.txt'), 'upload');
-    deleteDeployment(getDeploymentByName('app_x').id);
+    await deleteDeployment((await getDeploymentByName('app_x')).id);
     pm2.processes.delete('app_x');
 
     const { prepared, state } = await restore(file, { deployments: ['app_x'], settings: false });
@@ -462,7 +460,7 @@ describe('restoreService: apply', function () {
 
     /** A deployed app with an env file outside its folder, backed up with A=backup. */
     async function backedUpApp() {
-      const created = createDeploymentRecord({
+      const created = await createDeploymentRecord({
         appName: 'app_e',
         repoUrl: REPO_URL,
         branch: 'main',
@@ -475,8 +473,8 @@ describe('restoreService: apply', function () {
       assert.deepEqual(await runDeploy(created.deployment, { isRedeploy: false, ops: ops() }), { ok: true });
       const file = await backupOf(['app_e']);
       // Changed since the backup.
-      const record = getDeploymentByName('app_e');
-      const edited = editDeployment(record.id, { ...deploymentToFields(record), envVars: { B: '2' } });
+      const record = await getDeploymentByName('app_e');
+      const edited = await editDeployment(record.id, { ...deploymentToFields(record), envVars: { B: '2' } });
       assert.equal(edited.ok, true, edited.error);
       fs.writeFileSync(envPath, 'A=newer\n');
       return file;
@@ -489,7 +487,7 @@ describe('restoreService: apply', function () {
       const { state } = await restore(file, { deployments: ['app_e'], settings: false });
 
       assert.equal(state.items[0].status, 'failed');
-      assert.deepEqual(getDeploymentByName('app_e').env_vars, { B: '2' });
+      assert.deepEqual((await getDeploymentByName('app_e')).env_vars, { B: '2' });
       assert.equal(fs.readFileSync(envPath, 'utf8'), 'A=newer\n');
       assert.deepEqual(fs.readdirSync(path.dirname(envPath)), ['.env']);
     });
@@ -500,7 +498,7 @@ describe('restoreService: apply', function () {
       const { state } = await restore(file, { deployments: ['app_e'], settings: false });
 
       assert.equal(state.items[0].status, 'done', state.items[0].error);
-      assert.deepEqual(getDeploymentByName('app_e').env_vars, {});
+      assert.deepEqual((await getDeploymentByName('app_e')).env_vars, {});
       assert.equal(fs.readFileSync(envPath, 'utf8'), 'A=backup\n');
       const kept = fs.readdirSync(path.dirname(envPath)).find((name) => name.startsWith('.env.before-restore-'));
       assert.ok(kept);
@@ -514,7 +512,7 @@ describe('restoreService: apply', function () {
 
     /** A deployed app whose shared path is the file data.db. */
     async function appWithDbFile() {
-      const created = createDeploymentRecord({
+      const created = await createDeploymentRecord({
         appName: 'app_db',
         repoUrl: REPO_URL,
         branch: 'main',
@@ -599,7 +597,7 @@ describe('restoreService: apply', function () {
     const a = await deployedApp('app_a');
     await deployedApp('app_b');
     const file = await backupOf(['app_a', 'app_b']);
-    setDeploying(a.id, true);
+    await setDeploying(a.id, true);
 
     const { state } = await restore(file, { deployments: ['app_a', 'app_b'], settings: false });
 
@@ -607,7 +605,7 @@ describe('restoreService: apply', function () {
       { name: 'app_a', status: 'failed', error: 'A deploy is in progress.' },
       { name: 'app_b', status: 'done' },
     ]);
-    setDeploying(a.id, false);
+    await setDeploying(a.id, false);
   });
 
   it('fails an item that no longer validates and goes on with the next', async () => {
@@ -635,7 +633,7 @@ describe('restoreService: apply', function () {
   it('removes a plain PM2 process of the same name, then deploys', async () => {
     await deployedApp('app_p');
     const file = await backupOf(['app_p']);
-    forget('app_p');
+    await forget('app_p');
     pm2.processes.set('app_p', { name: 'app_p', pid: 1, pm_id: 42, pm2_env: { status: 'online' } });
     order = [];
 
@@ -649,27 +647,27 @@ describe('restoreService: apply', function () {
 
   it('restores monitoring prefs after the deploy', async () => {
     await deployedApp('app_x');
-    addMonitored('app_x');
-    setAlertIgnorePatterns('app_x', ['%timeout%']);
+    await addMonitored('app_x');
+    await setAlertIgnorePatterns('app_x', ['%timeout%']);
     const file = await backupOf(['app_x']);
-    forget('app_x');
-    getDb().prepare('DELETE FROM monitored_processes').run();
+    await forget('app_x');
+    await getDb().run('DELETE FROM monitored_processes');
 
     await restore(file, { deployments: ['app_x'], settings: false });
 
-    assert.equal(isMonitored('app_x'), true);
-    assert.deepEqual(getAlertPrefs('app_x').ignorePatterns, ['%timeout%']);
+    assert.equal(await isMonitored('app_x'), true);
+    assert.deepEqual((await getAlertPrefs('app_x')).ignorePatterns, ['%timeout%']);
   });
 
   it('restores settings, never backup.*, and keeps a live MCP key', async () => {
-    setSetting('alert.mode', 'all');
-    setSetting('mcp.key', 'key-of-backup');
-    setSetting('mcp.enabled', '1');
+    await setSetting('alert.mode', 'all');
+    await setSetting('mcp.key', 'key-of-backup');
+    await setSetting('mcp.enabled', '1');
     fs.writeFileSync(config.ENV_FILE_PATH, 'PORT=3030\n', 'utf8');
     const file = await backupOf([], true);
-    setSetting('alert.mode', 'errors');
-    setSetting('mcp.key', 'live-key');
-    setSetting('mcp.enabled', '0');
+    await setSetting('alert.mode', 'errors');
+    await setSetting('mcp.key', 'live-key');
+    await setSetting('mcp.enabled', '0');
     fs.writeFileSync(config.ENV_FILE_PATH, 'PORT=4000\n', 'utf8');
     const prepared = await prepareRestore({ file }, { loadProcessList: pm2.loadProcessList });
     getPendingRestore(prepared.restoreId).settings.alerting['backup.password'] = 'evil';
@@ -680,23 +678,47 @@ describe('restoreService: apply', function () {
 
     assert.equal(state.settings.status, 'done');
     assert.equal(state.settings.restartNeeded, true);
-    assert.equal(getSetting('alert.mode'), 'all');
-    assert.equal(getSetting('mcp.key'), 'live-key');
-    assert.equal(getSetting('mcp.enabled'), '0');
-    assert.equal(getSetting('backup.password'), 'correct horse');
+    assert.equal(await getSetting('alert.mode'), 'all');
+    assert.equal(await getSetting('mcp.key'), 'live-key');
+    assert.equal(await getSetting('mcp.enabled'), '0');
+    assert.equal(await getSetting('backup.password'), 'correct horse');
     assert.match(fs.readFileSync(config.ENV_FILE_PATH, 'utf8'), /^PORT=3030$/m);
   });
 
-  it('takes the MCP key of the backup when none is set', async () => {
-    setSetting('mcp.key', 'key-of-backup');
-    setSetting('mcp.enabled', '1');
+  it('restores no database key', async () => {
+    fs.writeFileSync(config.ENV_FILE_PATH, 'PORT=3030\n', 'utf8');
     const file = await backupOf([], true);
-    getDb().prepare("DELETE FROM alerting_settings WHERE key LIKE 'mcp.%'").run();
+    fs.writeFileSync(
+      config.ENV_FILE_PATH,
+      'PORT=4000\nDB_CLIENT=postgres\nSQLITE_DB_PATH=/live.db\nPG_PASSWORD=live-secret\n',
+      'utf8',
+    );
+    const prepared = await prepareRestore({ file }, { loadProcessList: pm2.loadProcessList });
+    const pending = getPendingRestore(prepared.restoreId).settings;
+    // An older backup may hold database keys.
+    pending.env = { ...pending.env, SQLITE_DB_PATH: '/old.db', PG_PASSWORD: 'old-secret', DB_CLIENT: 'sqlite' };
+
+    const applied = applyRestore(prepared.restoreId, { deployments: [], settings: true }, { ops: ops() });
+    await applied.done;
+
+    const written = fs.readFileSync(config.ENV_FILE_PATH, 'utf8');
+    assert.match(written, /^PORT=3030$/m);
+    assert.match(written, /^DB_CLIENT=postgres$/m);
+    assert.match(written, /^SQLITE_DB_PATH=\/live\.db$/m);
+    assert.match(written, /^PG_PASSWORD=live-secret$/m);
+    assert.equal(written.includes('old'), false);
+  });
+
+  it('takes the MCP key of the backup when none is set', async () => {
+    await setSetting('mcp.key', 'key-of-backup');
+    await setSetting('mcp.enabled', '1');
+    const file = await backupOf([], true);
+    await getDb().run("DELETE FROM alerting_settings WHERE key LIKE 'mcp.%'");
 
     await restore(file, { deployments: [], settings: true });
 
-    assert.equal(getSetting('mcp.key'), 'key-of-backup');
-    assert.equal(getSetting('mcp.enabled'), '1');
+    assert.equal(await getSetting('mcp.key'), 'key-of-backup');
+    assert.equal(await getSetting('mcp.enabled'), '1');
   });
 
   it('refuses an apply of a restore that expired, or of names not in the backup', async () => {

@@ -29,12 +29,11 @@ async function getAuthSession() {
 }
 
 // Helper to clean DB state between tests.
-function cleanDb() {
-  const db = getDb();
-  db.prepare('DELETE FROM log_entries').run();
-  db.prepare('DELETE FROM metrics_history').run();
-  db.prepare('DELETE FROM custom_metrics_history').run();
-  db.prepare('DELETE FROM monitored_processes').run();
+async function cleanDb() {
+  await getDb().run('DELETE FROM log_entries');
+  await getDb().run('DELETE FROM metrics_history');
+  await getDb().run('DELETE FROM custom_metrics_history');
+  await getDb().run('DELETE FROM monitored_processes');
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -60,7 +59,7 @@ describe('Monitoring API', () => {
     });
 
     it('returns isMonitored: true for a monitored process name', async () => {
-      addMonitored('some-app');
+      await addMonitored('some-app');
 
       const res = await request(app).get('/api/processes/some-app/monitoring').set('Cookie', auth.cookie);
 
@@ -93,7 +92,7 @@ describe('Monitoring API', () => {
     });
 
     it('disables monitoring when monitored=false', async () => {
-      addMonitored('some-app');
+      await addMonitored('some-app');
       const { cookie, csrfToken } = await getAuthSession();
 
       const res = await request(app)
@@ -157,8 +156,8 @@ describe('Monitoring API', () => {
     });
 
     it('returns stored application metrics under custom', async () => {
-      const { id } = addMonitored('some-app');
-      insertCustomMetrics(id, [{ name: 'queue size', value: 4, unit: 'jobs' }]);
+      const { id } = await addMonitored('some-app');
+      await insertCustomMetrics(id, [{ name: 'queue size', value: 4, unit: 'jobs' }]);
 
       const res = await request(app).get('/api/processes/some-app/metrics').set('Cookie', auth.cookie);
 
@@ -170,9 +169,9 @@ describe('Monitoring API', () => {
     });
 
     it('returns stored metric samples for a monitored process', async () => {
-      const { id } = addMonitored('some-app');
-      insertMetric(id, 10, 1024);
-      insertMetric(id, 20, 2048);
+      const { id } = await addMonitored('some-app');
+      await insertMetric(id, 10, 1024);
+      await insertMetric(id, 20, 2048);
 
       const res = await request(app).get('/api/processes/some-app/metrics').set('Cookie', auth.cookie);
 
@@ -193,8 +192,8 @@ describe('Monitoring API', () => {
     });
 
     it('returns stored log entries for a monitored process', async () => {
-      const { id } = addMonitored('some-app');
-      insertLogEntry(id, {
+      const { id } = await addMonitored('some-app');
+      await insertLogEntry(id, {
         loggedAt: Date.now(),
         logLevel: 'info',
         log: 'hello',
@@ -209,9 +208,9 @@ describe('Monitoring API', () => {
     });
 
     it('returns a cursor only when another stored-log page exists', async () => {
-      const { id } = addMonitored('some-app');
+      const { id } = await addMonitored('some-app');
       for (let index = 1; index <= 3; index += 1) {
-        insertLogEntry(id, {
+        await insertLogEntry(id, {
           loggedAt: index,
           logLevel: 'info',
           log: `line ${index}`,

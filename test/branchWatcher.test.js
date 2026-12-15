@@ -24,6 +24,9 @@ import {
   updateDeployment,
 } from '../lib/storage/deploymentStorage.js';
 import { deploymentToFields } from '../lib/service/deploymentOperations.js';
+import { getDb, swapDb } from '../lib/storage/db.js';
+import logger from '../lib/service/logger.js';
+import { captureLogs } from './helpers/unavailableDb.js';
 
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
@@ -169,7 +172,7 @@ describe('branchWatcher', () => {
       return fs.existsSync(attemptsFile) ? fs.readFileSync(attemptsFile, 'utf8').trim().split('\n').length : 0;
     }
 
-    beforeEach(() => {
+    beforeEach(async () => {
       dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-watch-'));
       const remote = path.join(dir, 'remote.git');
       const work = path.join(dir, 'work');
@@ -181,43 +184,93 @@ describe('branchWatcher', () => {
       git(work, 'push', remote, 'HEAD:refs/heads/main');
 
       attemptsFile = path.join(dir, 'attempts');
-      deploymentId = createDeployment({
-        pm2Name: 'watch-retry-app',
-        repoUrl: remote,
-        branch: 'main',
-        deployPath: path.join(dir, 'deployed'),
-        startScript: 'index.js',
-        installCmd: 'skip',
-        // Fails before anything is cloned, like a fetch on a flaky network.
-        preSetupScript: `echo attempt >> "${attemptsFile}"\nexit 1\n`,
-        watchEnabled: true,
-        watchIntervalMinutes: 1,
-      }).id;
+      deploymentId = (
+        await createDeployment({
+          pm2Name: 'watch-retry-app',
+          repoUrl: remote,
+          branch: 'main',
+          deployPath: path.join(dir, 'deployed'),
+          startScript: 'index.js',
+          installCmd: 'skip',
+          // Fails before anything is cloned, like a fetch on a flaky network.
+          preSetupScript: `echo attempt >> "${attemptsFile}"\nexit 1\n`,
+          watchEnabled: true,
+          watchIntervalMinutes: 1,
+        })
+      ).id;
     });
 
-    afterEach(() => {
-      deleteDeployment(deploymentId);
+    afterEach(async () => {
+      await deleteDeployment(deploymentId);
       fs.rmSync(dir, { recursive: true, force: true });
     });
 
+    it('records a connection error that is not the database as a poll failure', async () => {
+      const deployment = await getDeploymentById(deploymentId);
+      const shared = getDb();
+      // The record read fails the way a call to a PM2 daemon that is down
+      // does; that is no database outage and must not end the cycle.
+      const restore = swapDb({
+        ...shared,
+        get: async () => {
+          throw Object.assign(new Error('connect ECONNREFUSED /home/hawkeye/.pm2/rpc.sock'), { code: 'ECONNREFUSED' });
+        },
+      });
+      const logs = captureLogs(logger);
+      try {
+        await checkDeployment(deployment);
+      } finally {
+        logs.restore();
+        restore();
+      }
+      assert.match((await getDeploymentById(deploymentId)).watch_last_error, /ECONNREFUSED/);
+      assert.ok(logs.lines.some((line) => line.includes('poll failed')));
+    });
+
+    it('lets one of two racing checks run the deploy', async () => {
+      const deployment = await getDeploymentById(deploymentId);
+      const shared = getDb();
+      // Both checks read the record before either one starts its deploy.
+      let reads = 0;
+      const bothRead = Promise.withResolvers();
+      const restore = swapDb({
+        ...shared,
+        get: async (sql, params) => {
+          const row = await shared.get(sql, params);
+          if (String(sql).includes('FROM deployments WHERE id') && ++reads <= 2) {
+            if (reads === 2) bothRead.resolve();
+            await bothRead.promise;
+          }
+          return row;
+        },
+      });
+      try {
+        await Promise.all([checkDeployment(deployment), checkDeployment(deployment)]);
+      } finally {
+        restore();
+      }
+      assert.equal(attempts(), 1, 'one deploy ran');
+      assert.equal((await getDeploymentById(deploymentId)).deploying, 0, 'the flag is clear again');
+    });
+
     it('retries a failed auto-deploy with growing pauses and keeps its error visible', async () => {
-      await checkDeployment(getDeploymentById(deploymentId));
+      await checkDeployment(await getDeploymentById(deploymentId));
       assert.equal(attempts(), 1);
-      let row = getDeploymentById(deploymentId);
+      let row = await getDeploymentById(deploymentId);
       assert.equal(row.watch_last_commit, null, 'a failed commit is not recorded as deployed');
       assert.match(row.watch_last_error, /exited with code 1/);
 
       // First retry one interval later.
-      await checkDeployment(getDeploymentById(deploymentId), Date.now() + MINUTE + 1_000);
+      await checkDeployment(await getDeploymentById(deploymentId), Date.now() + MINUTE + 1_000);
       assert.equal(attempts(), 2);
 
       // The second retry waits two intervals; the error stays until then.
-      await checkDeployment(getDeploymentById(deploymentId), Date.now() + MINUTE + 1_000);
+      await checkDeployment(await getDeploymentById(deploymentId), Date.now() + MINUTE + 1_000);
       assert.equal(attempts(), 2);
-      row = getDeploymentById(deploymentId);
+      row = await getDeploymentById(deploymentId);
       assert.match(row.watch_last_error, /exited with code 1/);
 
-      await checkDeployment(getDeploymentById(deploymentId), Date.now() + 2 * MINUTE + 1_000);
+      await checkDeployment(await getDeploymentById(deploymentId), Date.now() + 2 * MINUTE + 1_000);
       assert.equal(attempts(), 3);
     });
 
@@ -230,17 +283,17 @@ describe('branchWatcher', () => {
       fs.writeFileSync(path.join(work, 'index.js'), '// two');
       git(work, 'commit', '-qam', 'second');
       git(work, 'push', '-q', path.join(dir, 'remote.git'), 'HEAD:refs/heads/main');
-      updateDeployment(deploymentId, {
-        ...deploymentToFields(getDeploymentById(deploymentId)),
+      await updateDeployment(deploymentId, {
+        ...deploymentToFields(await getDeploymentById(deploymentId)),
         preSetupScript: `echo attempt >> "${attemptsFile}"\n`,
       });
 
-      await checkDeployment(getDeploymentById(deploymentId));
+      await checkDeployment(await getDeploymentById(deploymentId));
       assert.equal(attempts(), 1);
-      const row = getDeploymentById(deploymentId);
+      const row = await getDeploymentById(deploymentId);
       assert.match(row.watch_last_error, /failed, no automatic retry: Files of the running release would be lost/);
 
-      await checkDeployment(getDeploymentById(deploymentId), Date.now() + 24 * 60 * MINUTE);
+      await checkDeployment(await getDeploymentById(deploymentId), Date.now() + 24 * 60 * MINUTE);
       assert.equal(attempts(), 1);
       assert.equal(fs.readFileSync(path.join(deployed, 'data.sqlite'), 'utf8'), 'rows');
     });

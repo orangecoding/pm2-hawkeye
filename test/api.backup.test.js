@@ -31,12 +31,16 @@ function binary(res, done) {
   res.on('end', () => done(null, Buffer.concat(chunks)));
 }
 
-const staged = () => (fs.existsSync(stagingRoot()) ? fs.readdirSync(stagingRoot()) : []);
+/** The names in the staging folder. */
+const staged = async () => {
+  const root = await stagingRoot();
+  return fs.existsSync(root) ? fs.readdirSync(root) : [];
+};
 
 /** Wait until `check` holds, for at most `ms`. */
 async function waitFor(check, ms = 2000) {
   const end = Date.now() + ms;
-  while (!check() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 20));
+  while (!(await check()) && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
 describe('backup and restore API', function () {
@@ -46,11 +50,11 @@ describe('backup and restore API', function () {
   let session;
 
   beforeEach(async () => {
-    getDb().prepare('DELETE FROM alerting_settings').run();
-    getDb().prepare('DELETE FROM deployments').run();
+    await getDb().run('DELETE FROM alerting_settings');
+    await getDb().run('DELETE FROM deployments');
     folder = fs.mkdtempSync(path.join(os.tmpdir(), 'hawkeye-api-backup-'));
-    saveBackupSettings({ folder });
-    setBackupPassword('correct horse');
+    await saveBackupSettings({ folder });
+    await setBackupPassword('correct horse');
     session = await login();
   });
 
@@ -139,7 +143,7 @@ describe('backup and restore API', function () {
 
   it('downloads from a backup folder below a dot folder', async () => {
     const dotted = path.join(folder, '.backups');
-    saveBackupSettings({ folder: dotted });
+    await saveBackupSettings({ folder: dotted });
     const backup = await makeBackup();
     const res = await request(app)
       .get(`/api/backups/${backup.file}`)
@@ -194,7 +198,7 @@ describe('backup and restore API', function () {
       .send(Buffer.alloc(0))
       .catch((err) => err.response ?? { status: 'aborted' });
     assert.ok(res.status === 413 || res.status === 'aborted');
-    assert.deepEqual(staged(), []);
+    assert.deepEqual(await staged(), []);
   });
 
   it('gives a large upload hours, not the five minutes Node allows by default', () => {
@@ -224,16 +228,16 @@ describe('backup and restore API', function () {
         });
         req.on('error', () => {});
         req.write(Buffer.alloc(1000));
-        setTimeout(() => {
-          reached = staged().length === 1;
+        setTimeout(async () => {
+          reached = (await staged()).length === 1;
           req.destroy();
           resolve();
         }, 200);
       });
       assert.equal(reached, true, 'the upload reached the staging folder before the abort');
       // The server notices the broken connection a moment later.
-      await waitFor(() => staged().length === 0);
-      assert.deepEqual(staged(), []);
+      await waitFor(async () => (await staged()).length === 0);
+      assert.deepEqual(await staged(), []);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
@@ -309,7 +313,7 @@ describe('backup and restore API', function () {
 
   it('asks for the password when the stored one does not fit', async () => {
     const backup = await makeBackup();
-    setBackupPassword('another horse');
+    await setBackupPassword('another horse');
     const res = await request(app)
       .post('/api/restores')
       .set('Cookie', session.cookie)

@@ -8,6 +8,24 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, postgres]
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - uses: actions/checkout@v4
 
@@ -25,3 +43,5 @@ jobs:
           NODE_ENV: test
           # Skip the 900 ms minimum response delay in CI to keep the suite fast.
           AUTH_MIN_RESPONSE_MS: 0
+          TEST_DB_CLIENT: ${{ matrix.db }}
+          TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres

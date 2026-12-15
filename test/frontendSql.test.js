@@ -139,6 +139,14 @@ describe('SQL Explorer helpers', () => {
       expect(parsePostgresUrl('jdbc:postgresql://localhost/db')).to.equal(null);
     });
 
+    it('refuses a URL with a % that starts no escape instead of throwing', () => {
+      expect(parsePostgresUrl('postgres://u:50%off@db/x')).to.equal(null);
+      expect(parsePostgresUrl('postgres://50%off@db/x')).to.equal(null);
+      expect(parsePostgresUrl('postgres://u@db/sales%zz')).to.equal(null);
+      expect(parsePostgresUrl('postgres://u@d%zzb/x')).to.equal(null);
+      expect(parsePostgresUrl('postgres://u:50%25off@db/x').password).to.equal('50%off');
+    });
+
     it('builds a URL without password', () => {
       expect(
         buildPostgresUrl({ host: 'localhost', port: 15432, user: 'chriz', database: 'postgres', ssl: 'disable' }),

@@ -114,7 +114,8 @@ export function cleanStatement(text) {
  *
  * @param {string} input - e.g. `postgresql://user:secret@db.example:5432/app?sslmode=require`.
  * @returns {{ host: string, port: number, user: string, password: string, database: string,
- *   ssl: 'disable'|'require'|'verify-full' } | null} Null when it is no such URL.
+ *   ssl: 'disable'|'require'|'verify-full' } | null} Null when it is no such URL, also when a
+ *   `%` in it starts no escape (a literal `%` is written `%25`).
  */
 export function parsePostgresUrl(input) {
   let url;
@@ -129,14 +130,19 @@ export function parsePostgresUrl(input) {
   let ssl = 'disable';
   if (mode === 'verify-full' || mode === 'verify-ca') ssl = 'verify-full';
   else if (mode === 'require' || mode === 'prefer' || mode === 'allow') ssl = 'require';
-  return {
-    host: decodeURIComponent(url.hostname.replace(/^\[|\]$/g, '')),
-    port: url.port ? Number(url.port) : 5432,
-    user: decodeURIComponent(url.username),
-    password: decodeURIComponent(url.password),
-    database: decodeURIComponent(url.pathname.replace(/^\//, '')) || 'postgres',
-    ssl,
-  };
+  try {
+    return {
+      host: decodeURIComponent(url.hostname.replace(/^\[|\]$/g, '')),
+      port: url.port ? Number(url.port) : 5432,
+      user: decodeURIComponent(url.username),
+      password: decodeURIComponent(url.password),
+      database: decodeURIComponent(url.pathname.replace(/^\//, '')) || 'postgres',
+      ssl,
+    };
+  } catch (err) {
+    if (err instanceof URIError) return null;
+    throw err;
+  }
 }
 
 /**

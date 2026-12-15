@@ -11,6 +11,8 @@ import SignInSettings from './settings/SignInSettings.jsx';
 import AlertingSettings from './settings/AlertingSettings.jsx';
 import McpSettings from './settings/McpSettings.jsx';
 import BackupSettings from './settings/BackupSettings.jsx';
+import DatabaseSettings from './settings/DatabaseSettings.jsx';
+import { migrationActive } from '../services/database.js';
 import { X } from './Icon.jsx';
 
 const PAGES = [
@@ -19,6 +21,7 @@ const PAGES = [
   { id: 'Alerting', label: 'Alerting', desc: 'When and where to notify' },
   { id: 'MCP', label: 'MCP server', desc: 'Agent access, key, tools' },
   { id: 'Backup', label: 'Backup', desc: 'Backups, schedule, restore' },
+  { id: 'Database', label: 'Database', desc: 'SQLite or PostgreSQL, migrate' },
 ];
 
 /**
@@ -30,26 +33,42 @@ const PAGES = [
  * the only browser-chrome dialog left in the app and could not be styled or
  * dismissed consistently with everything else.
  *
+ * A database migration goes on on the server when the dialog closes (its
+ * Copy step says so), so closing is not held up; while one runs, Settings
+ * opens on the Database page, where the assistant shows it.
+ *
  * @param {{
  *   onClose: () => void,
  *   csrfToken: string | null,
  *   onCsrfRefresh: () => Promise<void>,
- *   initialPage?: 'General' | 'SignIn' | 'Alerting' | 'MCP' | 'Backup',
+ *   initialPage?: 'General' | 'SignIn' | 'Alerting' | 'MCP' | 'Backup' | 'Database',
+ *   startAssistant?: boolean,
  *   deployments: { pm2_name: string }[],
  *   restoreState: object | null,
- * }} props - `initialPage` is the page shown on open, e.g. Alerting when
- *   the Manage tab links to the alert rules. `deployments` and
- *   `restoreState` (the latest restore progress) feed the Backup page.
+ *   migrationState?: object | null,
+ *   wsConnected?: boolean,
+ * }} props - `startAssistant` opens the Database page with its migration
+ *   assistant at the first step (the first-run card).
+ *   `initialPage` is the page shown on open, e.g. Alerting when the Manage
+ *   tab links to the alert rules. `deployments` and
+ *   `restoreState` (the latest restore progress) feed the Backup page,
+ *   `migrationState` (the latest `db_migration_progress`) and `wsConnected`
+ *   the Database page.
  */
 export default function Settings({
   onClose,
   csrfToken,
   onCsrfRefresh,
   initialPage = 'General',
+  startAssistant = false,
   deployments,
   restoreState,
+  migrationState = null,
+  wsConnected = false,
 }) {
-  const [activePage, setActivePage] = useState(initialPage);
+  const [activePage, setActivePage] = useState(() => (migrationActive(migrationState) ? 'Database' : initialPage));
+  /** Title the Database page sets while its assistant is open. */
+  const [databaseTitle, setDatabaseTitle] = useState(null);
   const [alertingSettings, setAlertingSettings] = useState({});
   const [alertingSettingsLoaded, setAlertingSettingsLoaded] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
@@ -142,7 +161,10 @@ export default function Settings({
 
         <div className="settings-main">
           <div className="modal-header">
-            <span className="modal-title">{PAGES.find((page) => page.id === activePage)?.label ?? activePage}</span>
+            <span className="modal-title">
+              {(activePage === 'Database' && databaseTitle) ||
+                (PAGES.find((page) => page.id === activePage)?.label ?? activePage)}
+            </span>
             {confirmingClose ? (
               <span className="confirm">
                 <span className="confirm-label">Discard unsaved changes?</span>
@@ -167,7 +189,9 @@ export default function Settings({
               <div className="settings-notice settings-notice--success">Alerting settings saved.</div>
             )}
 
-            {activePage === 'General' && <GeneralSettings csrfToken={csrfToken} onCsrfRefresh={onCsrfRefresh} />}
+            {activePage === 'General' && (
+              <GeneralSettings csrfToken={csrfToken} onCsrfRefresh={onCsrfRefresh} onOpenPage={setActivePage} />
+            )}
 
             {activePage === 'SignIn' && <SignInSettings csrfToken={csrfToken} onCsrfRefresh={onCsrfRefresh} />}
 
@@ -179,6 +203,17 @@ export default function Settings({
                 onCsrfRefresh={onCsrfRefresh}
                 deployments={deployments}
                 restoreState={restoreState}
+              />
+            )}
+
+            {activePage === 'Database' && (
+              <DatabaseSettings
+                csrfToken={csrfToken}
+                onCsrfRefresh={onCsrfRefresh}
+                migrationState={migrationState}
+                wsConnected={wsConnected}
+                onTitle={setDatabaseTitle}
+                startAssistant={startAssistant}
               />
             )}
 

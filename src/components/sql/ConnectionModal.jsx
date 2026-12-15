@@ -359,7 +359,7 @@ export default function ConnectionModal({ connection, onClose, onSaved, onDelete
                   label="URL"
                   hint={
                     url.trim() && !parsedUrl
-                      ? 'Not a PostgreSQL URL. It starts with postgresql://'
+                      ? 'Not a PostgreSQL URL. It starts with postgresql://, and a % in it is written %25.'
                       : 'Read into the fields: host, port, user, password, database and sslmode.'
                   }
                 >

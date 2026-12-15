@@ -11,13 +11,21 @@
   flex-shrink: 0;
   background: var(--muted);
 
-  &[data-status='online'] { background: var(--success); }
-  &[data-status='stopped'] { background: var(--muted); }
+  &[data-status='online'] {
+    background: var(--success);
+  }
+  &[data-status='stopped'] {
+    background: var(--muted);
+  }
   &[data-status='stopping'],
   &[data-status='launching'],
-  &[data-status='one-launch-status'] { background: var(--warning); }
+  &[data-status='one-launch-status'] {
+    background: var(--warning);
+  }
   &[data-status='errored'],
-  &[data-status='error'] { background: var(--critical); }
+  &[data-status='error'] {
+    background: var(--critical);
+  }
   // A deployment with no PM2 process yet, while its first deploy runs.
   &[data-status='deploying'] {
     background: var(--accent);
@@ -28,10 +36,14 @@
   font-size: 0.75rem;
   color: var(--muted);
 
-  &[data-status='online'] { color: var(--success); }
+  &[data-status='online'] {
+    color: var(--success);
+  }
   &[data-status='stopping'],
   &[data-status='launching'],
-  &[data-status='one-launch-status'] { color: var(--warning); }
+  &[data-status='one-launch-status'] {
+    color: var(--warning);
+  }
   &[data-status='errored'],
   &[data-status='error'],
   &[data-status='broken'] {

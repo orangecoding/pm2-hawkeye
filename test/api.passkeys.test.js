@@ -14,7 +14,7 @@ import request from 'supertest';
 import fs from 'node:fs';
 import app from '../lib/transport/server.js';
 import config from '../lib/config.js';
-import { getDb } from '../lib/storage/db.js';
+import { getDb, setMaintenance } from '../lib/storage/db.js';
 import { getAuthenticatedSession } from '../lib/security/session.js';
 import { createSoftAuthenticator } from './helpers/softAuthenticator.js';
 
@@ -112,9 +112,9 @@ async function confirmWithPasskey(c, authenticator) {
   return c.send('post', '/api/auth/confirm', { passkey: authenticator.sign(options.body) });
 }
 
-function cleanDb() {
-  getDb().prepare('DELETE FROM passkeys').run();
-  getDb().prepare("DELETE FROM alerting_settings WHERE key LIKE 'auth.%'").run();
+async function cleanDb() {
+  await getDb().run('DELETE FROM passkeys');
+  await getDb().run("DELETE FROM alerting_settings WHERE key LIKE 'auth.%'");
 }
 
 describe('Passkeys', () => {
@@ -172,7 +172,7 @@ describe('Passkeys', () => {
         response: authenticator.register(options.body, { challenge: 'AAAAAAAAAAAAAAAAAAAAAA' }),
       });
       expect(res.status).to.equal(400);
-      expect(getDb().prepare('SELECT COUNT(*) AS n FROM passkeys').get().n).to.equal(0);
+      expect((await getDb().get('SELECT COUNT(*) AS n FROM passkeys')).n).to.equal(0);
     });
 
     it('refuses a name with a line break', async () => {
@@ -203,6 +203,23 @@ describe('Passkeys', () => {
 
       const state = await visitor.get('/api/auth/sign-in');
       expect(state.body.passkeys[0].lastUsedAt).to.be.a('number');
+    });
+
+    it('signs in during a database migration without recording the use', async () => {
+      const admin = client();
+      await admin.loginWithPassword();
+      const authenticator = await addPasskey(admin);
+
+      setMaintenance(true);
+      let res;
+      try {
+        res = await client().loginWithPasskey(authenticator);
+      } finally {
+        setMaintenance(false);
+      }
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      const state = await admin.get('/api/auth/sign-in');
+      expect(state.body.passkeys[0].lastUsedAt).to.equal(null);
     });
 
     it('refuses a replayed answer', async () => {

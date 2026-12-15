@@ -58,9 +58,7 @@
   // The opaque ground matters: the fixed backdrop is its own blending group,
   // and without a ground under the glow the dither has nothing dark to blend
   // with and turns the page grey.
-  background:
-    radial-gradient(@glow-shape, var(--accent-glow), transparent 70%),
-    var(--bg-0);
+  background: radial-gradient(@glow-shape, var(--accent-glow), transparent 70%), var(--bg-0);
   background: @glow-eased, var(--bg-0);
 
   canvas {
@@ -128,8 +126,12 @@
     letter-spacing: -0.01em;
   }
 
-  .brand-pm2 { color: var(--accent); }
-  .brand-hawkeye { color: var(--text); }
+  .brand-pm2 {
+    color: var(--accent);
+  }
+  .brand-hawkeye {
+    color: var(--text);
+  }
 
   .subtle {
     max-width: 30ch;
@@ -233,8 +235,12 @@ button.login-or {
   line-height: 1.5;
   color: var(--muted);
 
-  &--error { color: var(--critical); }
-  &--success { color: var(--success); }
+  &--error {
+    color: var(--critical);
+  }
+  &--success {
+    color: var(--success);
+  }
 }
 
 /* ── Fallbacks ──────────────────────────────────────────────────────────── */
