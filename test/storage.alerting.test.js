@@ -88,7 +88,7 @@ describe('alertingSettingsStorage', () => {
     assert.deepEqual(cfg.logLevelThreshold, ['error']);
     assert.strictEqual(cfg.webhook.enabled, false);
     assert.strictEqual(cfg.ntfy.enabled, false);
-    assert.deepEqual(cfg.alerta, { enabled: false, url: '', apiKey: '', endpoints: '', priority: 'active' });
+    assert.deepEqual(cfg.alerta, { enabled: false, url: '', apiKey: '', priority: 'active' });
   });
 
   it('getAlertingConfig parses multi-value threshold', async () => {

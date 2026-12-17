@@ -158,7 +158,6 @@ export default function AlertingSettings({ settings, onChange, onSave, saving, s
   const alertaEnabled = settings['reporter.alerta.enabled'] === '1';
   const alertaUrl = settings['reporter.alerta.url'] ?? '';
   const alertaApiKey = settings['reporter.alerta.apiKey'] ?? '';
-  const alertaEndpoints = settings['reporter.alerta.endpoints'] ?? '';
   const alertaPriority = settings['reporter.alerta.priority'] ?? 'active';
 
   const [showNtfyToken, setShowNtfyToken] = useState(false);
@@ -259,7 +258,6 @@ export default function AlertingSettings({ settings, onChange, onSave, saving, s
         body: JSON.stringify({
           url: alertaUrl,
           apiKey: alertaApiKey,
-          endpoints: alertaEndpoints,
           priority: alertaPriority,
         }),
       });
@@ -540,7 +538,7 @@ export default function AlertingSettings({ settings, onChange, onSave, saving, s
 
         {alertaEnabled && (
           <div className="settings-group-fields">
-            <p className="hint">Every process gets its own topic in alerta, named hawkeye-&lt;process name&gt;.</p>
+            <p className="hint">Every process gets its own topic in alerta, named after the process.</p>
             <div className="field">
               <label htmlFor="alerta-url">Server URL</label>
               <input
@@ -553,13 +551,14 @@ export default function AlertingSettings({ settings, onChange, onSave, saving, s
               />
             </div>
             <div className="field">
-              <label htmlFor="alerta-api-key">API key</label>
+              <label htmlFor="alerta-key">Key</label>
               <div className="input-suffix">
                 <input
-                  id="alerta-api-key"
+                  id="alerta-key"
                   className="input"
                   type={showAlertaApiKey ? 'text' : 'password'}
                   value={alertaApiKey}
+                  placeholder="alerta_..."
                   onChange={(e) => set('reporter.alerta.apiKey', e.target.value)}
                   autoComplete="off"
                 />
@@ -567,19 +566,9 @@ export default function AlertingSettings({ settings, onChange, onSave, saving, s
                   {showAlertaApiKey ? 'Hide' : 'Show'}
                 </button>
               </div>
-            </div>
-            <div className="field">
-              <label htmlFor="alerta-endpoints">Endpoints</label>
-              <input
-                id="alerta-endpoints"
-                className="input"
-                value={alertaEndpoints}
-                placeholder="homeassistant_zu_hause, telegram_familie"
-                autoCapitalize="none"
-                spellCheck="false"
-                onChange={(e) => set('reporter.alerta.endpoints', e.target.value)}
-              />
-              <p className="hint">Names of your endpoints in alerta, comma separated.</p>
+              <p className="hint">
+                The key of an endpoint, from the Endpoints page in alerta. That endpoint decides where the alerts go.
+              </p>
             </div>
             <div className="field">
               <label htmlFor="alerta-priority">Priority</label>
@@ -601,7 +590,7 @@ export default function AlertingSettings({ settings, onChange, onSave, saving, s
                 type="button"
                 className="btn"
                 onClick={sendAlertaTest}
-                disabled={alertaTesting || !alertaUrl || !alertaApiKey || !alertaEndpoints.trim()}
+                disabled={alertaTesting || !alertaUrl || !alertaApiKey}
               >
                 {alertaTesting ? 'Sending' : 'Send a test'}
               </button>

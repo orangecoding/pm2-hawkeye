@@ -78,13 +78,13 @@ describe('migrations on SQLite', () => {
     await runMigrations(adapter, { sqliteHandle: handle });
     const row = await adapter.get("SELECT value FROM alerting_settings WHERE key = 'database.choiceMade'");
     assert.equal(row, undefined);
-    assert.equal((await adapter.get('SELECT count(*) AS n FROM schema_migrations')).n, 16);
+    assert.equal((await adapter.get('SELECT count(*) AS n FROM schema_migrations')).n, 17);
   });
 
   it('applies nothing twice', async () => {
     await runMigrations(adapter, { sqliteHandle: handle });
     await runMigrations(adapter, { sqliteHandle: handle });
-    assert.equal((await adapter.get('SELECT count(*) AS n FROM schema_migrations')).n, 16);
+    assert.equal((await adapter.get('SELECT count(*) AS n FROM schema_migrations')).n, 17);
   });
 
   it('throws a MigrationError that names the file', async () => {
@@ -129,10 +129,10 @@ describe('migrations on PostgreSQL', () => {
     if (testDb) await testDb.drop();
   });
 
-  it('builds the baseline and records 001 to 016 on PostgreSQL', async () => {
+  it('builds the baseline and records 001 to 017 on PostgreSQL', async () => {
     assert.equal(await hasHawkeyeTables(pg), false);
     await runMigrations(pg);
-    assert.equal((await pg.get('SELECT count(*) AS n FROM schema_migrations')).n, 16);
+    assert.equal((await pg.get('SELECT count(*) AS n FROM schema_migrations')).n, 17);
     assert.equal(
       (await pg.get("SELECT checksum FROM schema_migrations WHERE filename = '001.initial-schema.js'")).checksum,
       'pg-baseline',
@@ -142,7 +142,7 @@ describe('migrations on PostgreSQL', () => {
 
   it('runs again without changing anything', async () => {
     await runMigrations(pg);
-    assert.equal((await pg.get('SELECT count(*) AS n FROM schema_migrations')).n, 16);
+    assert.equal((await pg.get('SELECT count(*) AS n FROM schema_migrations')).n, 17);
   });
 
   it('has the same columns and indexes on both databases', async () => {

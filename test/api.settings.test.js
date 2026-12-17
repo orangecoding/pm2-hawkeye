@@ -131,35 +131,26 @@ describe('POST /api/alerting/test/ntfy', () => {
 });
 
 describe('POST /api/alerting/test/alerta', () => {
+  beforeEach(cleanDb);
+
   it('requires an apiKey', async () => {
     const { cookie, csrfToken } = await getAuthSession();
     const res = await request(app)
       .post('/api/alerting/test/alerta')
       .set('Cookie', cookie)
       .set('X-CSRF-Token', csrfToken)
-      .send({ url: 'http://localhost:19999', endpoints: 'ha_home' });
+      .send({ url: 'http://localhost:19999' });
     expect(res.status).to.equal(400);
     expect(res.body.error).to.equal('apiKey is required');
   });
 
-  it('requires at least one endpoint', async () => {
+  it('returns { ok: false, error: string } for an unreachable server, with no endpoints sent', async () => {
     const { cookie, csrfToken } = await getAuthSession();
     const res = await request(app)
       .post('/api/alerting/test/alerta')
       .set('Cookie', cookie)
       .set('X-CSRF-Token', csrfToken)
-      .send({ url: 'http://localhost:19999', apiKey: 'key' });
-    expect(res.status).to.equal(400);
-    expect(res.body.error).to.equal('endpoints is required');
-  });
-
-  it('returns { ok: false, error: string } for an unreachable server', async () => {
-    const { cookie, csrfToken } = await getAuthSession();
-    const res = await request(app)
-      .post('/api/alerting/test/alerta')
-      .set('Cookie', cookie)
-      .set('X-CSRF-Token', csrfToken)
-      .send({ url: 'http://localhost:19999', apiKey: 'key', endpoints: 'ha_home' });
+      .send({ url: 'http://localhost:19999', apiKey: 'alerta_key' });
     expect(res.status).to.equal(200);
     expect(res.body.ok).to.equal(false);
     expect(res.body.error).to.be.a('string');
@@ -183,16 +174,37 @@ describe('POST /api/alerting/test/alerta', () => {
     expect(await value('reporter.alerta.targets')).to.equal(undefined);
   });
 
+  it('still saves when an old browser tab sends the retired endpoints key', async () => {
+    const { cookie, csrfToken } = await getAuthSession();
+    const res = await request(app)
+      .post('/api/alerting/settings')
+      .set('Cookie', cookie)
+      .set('X-CSRF-Token', csrfToken)
+      .send({
+        settings: {
+          'reporter.alerta.apiKey': 'alerta_key',
+          'reporter.alerta.endpoints': 'homeassistant_zu_hause, telegram_familie',
+        },
+      });
+    expect(res.status).to.equal(200);
+    const value = async (key) => (await getDb().get('SELECT value FROM alerting_settings WHERE key = ?', [key]))?.value;
+    expect(await value('reporter.alerta.apiKey')).to.equal('alerta_key');
+    expect(await value('reporter.alerta.endpoints')).to.equal(undefined);
+  });
+
   it('never hands a stale stored key to the UI', async () => {
-    await getDb().run('INSERT INTO alerting_settings (key, value, updated_at) VALUES (?, ?, ?)', [
-      'reporter.alerta.targets',
-      'chriz, katha',
-      Date.now(),
-    ]);
+    for (const key of ['reporter.alerta.targets', 'reporter.alerta.endpoints']) {
+      await getDb().run('INSERT INTO alerting_settings (key, value, updated_at) VALUES (?, ?, ?)', [
+        key,
+        'chriz, katha',
+        Date.now(),
+      ]);
+    }
     const { cookie } = await getAuthSession();
     const res = await request(app).get('/api/alerting/settings').set('Cookie', cookie);
     expect(res.status).to.equal(200);
     expect(res.body.settings).to.not.have.property('reporter.alerta.targets');
+    expect(res.body.settings).to.not.have.property('reporter.alerta.endpoints');
   });
 
   it('never returns the backup settings, the password above all', async () => {
@@ -217,8 +229,7 @@ describe('POST /api/alerting/test/alerta', () => {
         settings: {
           'reporter.alerta.enabled': '1',
           'reporter.alerta.url': 'https://alerta.example.com',
-          'reporter.alerta.apiKey': 'key',
-          'reporter.alerta.endpoints': 'homeassistant_zu_hause, telegram_familie',
+          'reporter.alerta.apiKey': 'alerta_key',
           'reporter.alerta.priority': 'critical',
         },
       });

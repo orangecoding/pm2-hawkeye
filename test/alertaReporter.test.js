@@ -8,12 +8,11 @@
  */
 
 import { strict as assert } from 'node:assert';
-import { parseEndpoints, sendAlerta, testAlerta, toAlertaTopic } from '../lib/service/reporters/alerta.js';
+import { sendAlerta, testAlerta, toAlertaTopic } from '../lib/service/reporters/alerta.js';
 
 const CONFIG = {
   url: 'https://alerta.example.com/',
-  apiKey: ' secret-key ',
-  endpoints: 'homeassistant_zu_hause, telegram_familie',
+  apiKey: ' alerta_secret ',
   priority: 'time-sensitive',
 };
 
@@ -43,34 +42,33 @@ describe('alerta reporter', () => {
 
   describe('toAlertaTopic', () => {
     it('makes every PM2 process name a valid alerta topic', () => {
-      assert.equal(toAlertaTopic('my-app'), 'hawkeye-my-app');
-      assert.equal(toAlertaTopic('api.v2 (worker)'), 'hawkeye-api-v2-worker');
-      assert.equal(toAlertaTopic('x'.repeat(80)), `hawkeye-${'x'.repeat(56)}`);
-      assert.equal(toAlertaTopic('...'), 'hawkeye-pm2');
-    });
-  });
-
-  describe('parseEndpoints', () => {
-    it('splits on commas, trims and drops empty and duplicate names', () => {
-      assert.deepEqual(parseEndpoints(' ha_home, telegram,,ha_home '), ['ha_home', 'telegram']);
-      assert.deepEqual(parseEndpoints(''), []);
+      assert.equal(toAlertaTopic('my-app'), 'my-app');
+      assert.equal(toAlertaTopic('api.v2 (worker)'), 'api-v2-worker');
+      assert.equal(toAlertaTopic('x'.repeat(80)), 'x'.repeat(64));
+      assert.equal(toAlertaTopic('...'), 'pm2');
     });
   });
 
   describe('sendAlerta', () => {
-    it('posts one push to /api/notify with the process as topic', async () => {
-      stubFetch(201);
+    it('posts one push to /api/push with the endpoint key and the process as topic', async () => {
+      stubFetch(201, {
+        id: 'n1',
+        endpoint: 'hawkeye',
+        topic: 'my-app',
+        createdAt: 1,
+        targets: [{ name: 'Chriz iPhone', provider: 'homeassistant', status: 'sent' }],
+      });
 
       await sendAlerta(CONFIG, PAYLOAD);
 
       assert.equal(calls.length, 1);
       const { url, init } = calls[0];
-      assert.equal(url, 'https://alerta.example.com/api/notify');
+      assert.equal(url, 'https://alerta.example.com/api/push');
       assert.equal(init.method, 'POST');
-      assert.equal(init.headers.Authorization, 'Bearer secret-key');
+      assert.equal(init.headers.Authorization, 'Bearer alerta_secret');
+      // No endpoints field: the key names the endpoint, and alerta refuses unknown fields.
       assert.deepEqual(JSON.parse(init.body), {
-        endpoints: ['homeassistant_zu_hause', 'telegram_familie'],
-        topic: 'hawkeye-my-app',
+        topic: 'my-app',
         title: '[ERROR] my.app',
         message: '2026-11-02T13:00:00.000Z\nError: boom',
         priority: 'time-sensitive',
@@ -78,14 +76,11 @@ describe('alerta reporter', () => {
     });
 
     it("rejects with alerta's own error message", async () => {
-      stubFetch(400, {
-        error: { code: 'UNKNOWN_ENDPOINT', message: 'Unknown endpoint: oma (known: ha_home)' },
+      stubFetch(502, {
+        error: { code: 'DELIVERY_FAILED', message: 'Chriz iPhone: Home Assistant answered 500' },
       });
 
-      await assert.rejects(
-        sendAlerta({ ...CONFIG, endpoints: 'oma' }, PAYLOAD),
-        /HTTP 400: Unknown endpoint: oma \(known: ha_home\)/,
-      );
+      await assert.rejects(sendAlerta(CONFIG, PAYLOAD), /HTTP 502: Chriz iPhone: Home Assistant answered 500/);
     });
   });
 
