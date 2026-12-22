@@ -348,6 +348,8 @@ With an absolute **Env file** path, the deploy form shows the file's content und
 
 PM2 reads the environment only when it starts the app, so a change takes effect with **Save and restart** or with the next deploy. **Save and restart** restarts with the saved env file, variables and PM2 options and runs the same health check as a deploy, without building a new release. The **Restart** button in the process header keeps the environment PM2 already has.
 
+After a restart of the server or of PM2 itself, PM2 doesn't read the env file either. It brings the apps back from its last saved process list. Hawkeye therefore saves that list (like `pm2 save`) after every successful deploy, **Save and restart** and rollback. The list covers all apps PM2 runs at that moment, not only the deployed one.
+
 Only a path outside the app folder can be edited this way. Anything inside `DEPLOY_BASE_DIR/<app-name>` belongs to a release and would be gone after the next deploy. The file has to be named `.env`, `.env.<name>` or `<name>.env`, and Hawkeye's own `.env` is refused. A relative path still means a file from the repository and isn't shown.
 
 Agents can change the file with the `update_env_file` MCP tool (off by default, like every write tool). It sets or removes single variables and keeps comments and all other lines, under the same path rules. It never returns a value, only variable names, and the audit log only records that it was called and on which deployment. With `restart: true` it starts the same restart as **Save and restart**. Only turn it on for agents you'd show your secrets to: an agent that can set variables can also point the app at a server of its choosing.

@@ -14,6 +14,28 @@ describe('PM2 Service Logic (pm2Service.js)', () => {
   it('finds the PM2 calls that deploys reload and scale with', () => {
     expect(pm2Client._startJson).to.be.a('function');
     expect(pm2Client.scale).to.be.a('function');
+    expect(pm2Client.dump).to.be.a('function');
+  });
+
+  describe('dumpProcessList', () => {
+    it('resolves once PM2 confirms the save', async () => {
+      await pm2.dumpProcessList((callback) => callback(null, { success: true }), 1000);
+    });
+
+    it('rejects with the error PM2 reports', async () => {
+      await assert.rejects(
+        pm2.dumpProcessList((callback) => callback(new Error('Process list empty')), 1000),
+        /Process list empty/,
+      );
+    });
+
+    // PM2 never calls back when it cannot write its dump file.
+    it('gives up when PM2 never answers', async () => {
+      await assert.rejects(
+        pm2.dumpProcessList(() => {}, 10),
+        /did not confirm/,
+      );
+    });
   });
 
   describe('createConnectionGate', () => {

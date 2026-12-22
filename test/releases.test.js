@@ -179,6 +179,7 @@ describe('deploying into releases', function () {
     return {
       startProcess: pm2.startProcess.bind(pm2),
       loadProcessList: pm2.loadProcessList,
+      saveProcessList: pm2.saveProcessList.bind(pm2),
       // Every look at the clock moves it a second on, so release names differ
       // and the health window ends after a few polls without real waiting.
       now: () => (clock += 1000),
@@ -489,6 +490,71 @@ describe('deploying into releases', function () {
     assert.equal(getDeployRun(deploymentId).kind, 'restart');
     assert.equal(getDeployRun(deploymentId).status, 'success');
     assert.ok(!(await getDeploymentById(deploymentId)).deploying);
+  });
+
+  describe('saving the PM2 process list', () => {
+    it('saves after a deploy and after a restart, with the environment the app runs with', async () => {
+      const envFile = path.join(dir, 'secrets', '.env');
+      fs.mkdirSync(path.dirname(envFile));
+      fs.writeFileSync(envFile, 'TOKEN=old\n');
+      pushIndex('// one');
+      await create({ pm2Options: { env_file: envFile } });
+      assert.deepEqual(await deploy({ isRedeploy: false }), { ok: true });
+      assert.deepEqual(
+        pm2.saves.map((saved) => saved['release-app'].TOKEN),
+        ['old'],
+      );
+
+      fs.writeFileSync(envFile, 'TOKEN=new\n');
+      assert.deepEqual(await runRestart(await getDeploymentById(deploymentId), { ops: ops() }), { ok: true });
+
+      assert.deepEqual(
+        pm2.saves.map((saved) => saved['release-app'].TOKEN),
+        ['old', 'new'],
+      );
+    });
+
+    it('saves after a rollback', async () => {
+      pushIndex('// one');
+      await create();
+      await deploy({ isRedeploy: false });
+      pushIndex('// two');
+      await deploy();
+      pm2.saves.length = 0;
+
+      assert.deepEqual(await runRollback(await getDeploymentById(deploymentId), { ops: ops() }), { ok: true });
+
+      assert.equal(pm2.saves.length, 1);
+    });
+
+    it('keeps the last saved list when the app does not stay up', async () => {
+      pushIndex('// one');
+      await create();
+      await deploy({ isRedeploy: false });
+      pm2.saves.length = 0;
+      pushIndex('// CRASH');
+
+      assert.equal((await deploy()).ok, false);
+
+      assert.equal(pm2.saves.length, 0);
+    });
+
+    it('finishes the deploy when saving fails, and says so in the output', async () => {
+      pushIndex('// one');
+      await create();
+      const failing = {
+        ...ops(),
+        saveProcessList: async () => {
+          throw new Error('disk full');
+        },
+      };
+
+      assert.deepEqual(await deploy({ isRedeploy: false, ops: failing }), { ok: true });
+
+      const run = getDeployRun(deploymentId);
+      assert.equal(run.status, 'success');
+      assert.match(run.output, /Could not save the PM2 process list: disk full/);
+    });
   });
 
   it('clears the deploying flag after the error went out, also when the database drops once', async () => {

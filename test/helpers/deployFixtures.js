@@ -40,6 +40,8 @@ export function fakePm2() {
     processes,
     /** The options of every start, oldest first. */
     starts: [],
+    /** What each save of the process list would bring back, oldest first: app name -> env. */
+    saves: [],
     startProcess: async function (options) {
       this.starts.push(structuredClone(options));
       const script = path.resolve(options.cwd, options.script);
@@ -72,6 +74,9 @@ export function fakePm2() {
       for (const [name, proc] of processes) {
         if (String(proc.pm_id) === String(nameOrId) || name === nameOrId) processes.delete(name);
       }
+    },
+    saveProcessList: async function () {
+      this.saves.push(Object.fromEntries([...processes.values()].map((p) => [p.name, { ...p.pm2_env.env }])));
     },
     loadProcessList: async () => {
       for (const name of crashing) processes.get(name).pm2_env.restart_time += 1;

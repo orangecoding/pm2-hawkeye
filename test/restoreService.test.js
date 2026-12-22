@@ -277,6 +277,7 @@ describe('restoreService: apply', function () {
         return pm2.startProcess(options);
       },
       loadProcessList: pm2.loadProcessList,
+      saveProcessList: pm2.saveProcessList.bind(pm2),
       stopProcess: async (id) => {
         order.push(`stop ${id}`);
         return pm2.stopProcess(id);
